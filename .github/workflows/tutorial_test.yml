@@ -1,0 +1,99 @@
+name: starfish tutorial test
+
+# Runs examples/run_tutorial.sh, which performs every step of the wiki's
+# step-by-step tutorial on the example data and checks the results.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    # monthly, on the 1st at 12:00 UTC (6 AM US Central standard time)
+    - cron: "0 12 1 * *"
+
+concurrency:
+  group: tutorial-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # tests the starfish code in this commit
+  repo-code:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Install dependencies from starfish.yml
+      uses: mamba-org/setup-micromamba@v2
+      with:
+        environment-file: starfish.yml
+        environment-name: starfish
+        cache-environment: true
+
+    # gggenomes (used by locus-viz) needs a newer R than starfish.yml's pins allow,
+    # so it gets its own environment, added to the end of PATH
+    - name: Install R and gggenomes for locus-viz
+      run: |
+        micromamba create -y -n viz -c conda-forge --override-channels r-gggenomes
+        echo "$MAMBA_ROOT_PREFIX/envs/viz/bin" >> "$GITHUB_PATH"
+
+    - name: Put this commit's starfish first in PATH
+      run: echo "$GITHUB_WORKSPACE/bin" >> "$GITHUB_PATH"
+
+    - name: Run the tutorial and check the output
+      run: |
+        export PATH="$GITHUB_WORKSPACE/bin:$PATH"
+        which starfish
+        examples/run_tutorial.sh -T 4 -o "$RUNNER_TEMP/tutorial"
+
+    - name: Upload logs
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: tutorial-logs-repo-code
+        path: ${{ runner.temp }}/tutorial/logs
+        if-no-files-found: ignore
+
+  # tests the starfish package published on anaconda.org, installed as the wiki
+  # describes, to catch a broken release or a dependency that changed upstream
+  conda-package:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+    - name: Checkout repository (for the example data and tutorial script)
+      uses: actions/checkout@v4
+
+    - name: Install the published starfish package
+      uses: mamba-org/setup-micromamba@v2
+      with:
+        environment-name: starfish
+        create-args: >-
+          -c egluckthaler -c conda-forge -c bioconda
+          python=3.8 starfish
+        cache-environment: false
+
+    - name: Install R and gggenomes for locus-viz
+      run: |
+        micromamba create -y -n viz -c conda-forge --override-channels r-gggenomes
+        echo "$MAMBA_ROOT_PREFIX/envs/viz/bin" >> "$GITHUB_PATH"
+
+    - name: Run the tutorial and check the output
+      run: |
+        which starfish
+        starfish version
+        examples/run_tutorial.sh -T 4 -o "$RUNNER_TEMP/tutorial"
+
+    - name: Upload logs
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: tutorial-logs-conda-package
+        path: ${{ runner.temp }}/tutorial/logs
+        if-no-files-found: ignore

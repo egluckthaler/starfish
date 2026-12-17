@@ -86,80 +86,96 @@ main: {
 	} elsif ($COMMAND eq 'flank') {
 		usage("\n[$datestring] error: the \'flank\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/flank");
 		print "[$datestring] executing command: starfish flank $ARGS\n";
-		system("perl -I $starfishLIB $starfishDIR/main/flank $ARGS");
+		exit run_command("perl -I $starfishLIB $starfishDIR/main/flank $ARGS");
 	} elsif ($COMMAND eq 'extend') {
 		usage("\n[$datestring] error: the \'extend\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/extend");
 		print "[$datestring] executing command: starfish extend $ARGS\n";
-		system("perl -I $starfishLIB $starfishDIR/main/extend $ARGS");
+		exit run_command("perl -I $starfishLIB $starfishDIR/main/extend $ARGS");
 	} elsif ($COMMAND eq 'coverage') {
 		usage("\n[$datestring] error: the \'coverage\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/coverage");
 		print "[$datestring] executing command: starfish coverage $ARGS\n";
-		system("perl -I $starfishLIB $starfishDIR/main/coverage $ARGS");
+		exit run_command("perl -I $starfishLIB $starfishDIR/main/coverage $ARGS");
 	} elsif ($COMMAND eq 'insert') {
 		usage("\n[$datestring] error: the \'insert\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/insert");
 		print "[$datestring] executing command: starfish insert $ARGS\n";
-		system("perl -I $starfishLIB $starfishDIR/main/insert $ARGS");
+		exit run_command("perl -I $starfishLIB $starfishDIR/main/insert $ARGS");
 	} elsif ($COMMAND eq 'summarize') {
 		usage("\n[$datestring] error: the \'summarize\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/summarize");
 		print "[$datestring] executing command: starfish summarize $ARGS\n";
-		system("perl -I $starfishLIB $starfishDIR/main/summarize $ARGS");
+		exit run_command("perl -I $starfishLIB $starfishDIR/main/summarize $ARGS");
 	} elsif ($COMMAND eq 'sim') {
 		usage("\n[$datestring] error: the \'sim\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/sim");
 		print "[$datestring] executing command: starfish sim $ARGS\n";
-		system("perl -I $starfishLIB $starfishDIR/main/sim $ARGS");
+		exit run_command("perl -I $starfishLIB $starfishDIR/main/sim $ARGS");
 	} elsif ($COMMAND eq 'group') {
 		usage("\n[$datestring] error: the \'group\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/group");
 		print "[$datestring] executing command: starfish group $ARGS\n";
-		system("perl -I $starfishLIB $starfishDIR/main/group $ARGS");
+		exit run_command("perl -I $starfishLIB $starfishDIR/main/group $ARGS");
 	} elsif ($COMMAND eq 'dereplicate') {
 		usage("\n[$datestring] error: the \'dereplicate\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/dereplicate");
 		print "[$datestring] executing command: starfish dereplicate $ARGS\n";
-		system("perl -I $starfishLIB $starfishDIR/main/dereplicate $ARGS");
+		exit run_command("perl -I $starfishLIB $starfishDIR/main/dereplicate $ARGS");
 	} elsif ($COMMAND eq 'cargo') {
 		usage("\n[$datestring] error: the \'cargo\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/cargo");
 		print "[$datestring] executing command: starfish cargo $ARGS\n";
-		system("perl -I $starfishLIB $starfishDIR/main/cargo $ARGS");
+		exit run_command("perl -I $starfishLIB $starfishDIR/main/cargo $ARGS");
 	} elsif ($COMMAND eq 'pair-viz') {
 		usage("\n[$datestring] error: the \'pair-viz\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/pair-viz");
 		print "[$datestring] executing command: starfish pair-viz $ARGS\n";
-		system("perl -I $starfishLIB $starfishDIR/main/pair-viz $ARGS");
+		exit run_command("perl -I $starfishLIB $starfishDIR/main/pair-viz $ARGS");
 	} elsif ($COMMAND eq 'locus-viz') {
 		usage("\n[$datestring] error: the \'locus-viz\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/locus-viz");
 		print "[$datestring] executing command: starfish locus-viz $ARGS\n";
-		system("perl -I $starfishLIB $starfishDIR/main/locus-viz $ARGS");
+		exit run_command("perl -I $starfishLIB $starfishDIR/main/locus-viz $ARGS");
 	} elsif ($COMMAND eq 'genome-viz') {
 		usage("\n[$datestring] error: the \'genome-viz\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/genome-viz");
 		print "[$datestring] executing command: starfish genome-viz $ARGS\n";
-		system("perl -I $starfishLIB $starfishDIR/main/genome-viz $ARGS");
+		exit run_command("perl -I $starfishLIB $starfishDIR/main/genome-viz $ARGS");
 	} elsif ($COMMAND eq 'format') {
 		usage("\n[$datestring] error: the \'format\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/format");
 		print "[$datestring] executing command: starfish format $ARGS\n";
-		system("perl -I $starfishLIB $starfishDIR/main/format $ARGS");
+		exit run_command("perl -I $starfishLIB $starfishDIR/main/format $ARGS");
 	} elsif ($COMMAND eq 'format-ncbi') {
 		usage("\n[$datestring] error: the \'format-ncbi\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/format-ncbi");
 		print "[$datestring] executing command: starfish format-ncbi $ARGS\n";
-		system("perl -I $starfishLIB $starfishDIR/main/format-ncbi $ARGS");
+		exit run_command("perl -I $starfishLIB $starfishDIR/main/format-ncbi $ARGS");
 	} elsif ($COMMAND eq 'annotate') {
 		usage("\n[$datestring] error: the \'annotate\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/annotate");
 		print "[$datestring] executing command: starfish annotate $ARGS\n";
-		system("perl -I $starfishLIB $starfishDIR/main/annotate $ARGS");
+		exit run_command("perl -I $starfishLIB $starfishDIR/main/annotate $ARGS");
 	} elsif ($COMMAND eq 'consolidate') {
 		usage("\n[$datestring] error: the \'consolidate\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/consolidate");
 		print "[$datestring] executing command: starfish consolidate $ARGS\n";
-		system("perl -I $starfishLIB $starfishDIR/main/consolidate $ARGS");
+		exit run_command("perl -I $starfishLIB $starfishDIR/main/consolidate $ARGS");
 	} elsif ($COMMAND eq 'sketch') {
 		usage("\n[$datestring] error: the \'sketch\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/sketch");
 		print "[$datestring] executing command: starfish sketch $ARGS\n";
-		system("perl -I $starfishLIB $starfishDIR/main/sketch $ARGS");
+		exit run_command("perl -I $starfishLIB $starfishDIR/main/sketch $ARGS");
 	} elsif ($COMMAND eq 'augment') {
 		usage("\n[$datestring] error: the \'augment\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/augment");
 		print "[$datestring] executing command: starfish augment $ARGS\n";
-		system("perl -I $starfishLIB $starfishDIR/main/augment $ARGS");
+		exit run_command("perl -I $starfishLIB $starfishDIR/main/augment $ARGS");
 	}  elsif ($COMMAND eq 'dereplicate-hood') {
 		usage("\n[$datestring] error: the \'dereplicate-hood\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/dereplicate-hood");
 		print "[$datestring] executing command: starfish dereplicate-hood $ARGS\n";
-		system("perl -I $starfishLIB $starfishDIR/main/dereplicate-hood $ARGS");
+		exit run_command("perl -I $starfishLIB $starfishDIR/main/dereplicate-hood $ARGS");
 	} 
+}
+
+# run a starfish command and return an exit status that reflects how it ended,
+# so that 'starfish <command> || ...' and 'set -e' in shell scripts catch failures
+sub run_command {
+	my ($cmd) = @_;
+	system($cmd);
+	if ($? == -1) {
+		print STDERR "error: failed to execute '$cmd': $!\n";
+		return 127;
+	} elsif ($? & 127) {
+		my $signal = $? & 127;
+		print STDERR "error: command was killed by signal $signal\n";
+		return 128 + $signal;
+	}
+	return $? >> 8;
 }
 
 sub Opts_check {
