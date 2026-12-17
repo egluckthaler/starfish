@@ -6,10 +6,11 @@ From: quay.io/centos/centos:stream9
     yum -y update
     yum -y install wget which bzip2 ca-certificates libxcrypt-compat
 
-    # Install Miniconda
-    wget https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-x86_64.sh
-    bash Miniconda3-latest-Linux-x86_64.sh -b -p /opt/conda
-    rm Miniconda3-latest-Linux-x86_64.sh
+    # Install Miniforge (conda-forge only; Miniconda's default channels need a
+    # terms-of-service acceptance that a non-interactive build can't give)
+    wget https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-Linux-x86_64.sh
+    bash Miniforge3-Linux-x86_64.sh -b -p /opt/conda
+    rm Miniforge3-Linux-x86_64.sh
     export PATH="/opt/conda/bin:$PATH"
 
     # set the conda config channels
@@ -19,9 +20,9 @@ From: quay.io/centos/centos:stream9
     conda config --set channel_priority strict
 
     # Install your Conda package
-    conda create -n starfish python=3.8
+    conda create -y -n starfish python=3.8
     source activate starfish
-    conda install -c egluckthaler starfish || { echo "starfish package not found in egluckthaler channel"; exit 1; }
+    conda install -y -c egluckthaler starfish || { echo "starfish package not found in egluckthaler channel"; exit 1; }
 
 %environment
     export PATH="/opt/conda/envs/starfish/bin:/opt/conda/bin:$PATH"

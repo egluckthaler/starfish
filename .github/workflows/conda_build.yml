@@ -1,51 +1,52 @@
 name: starfish conda build and upload
 
-# This workflow is triggered on pushes to the repository.
+# On a push to main: build the conda package, test it, and upload it to anaconda.org.
+# On a pull request or a manual run: build and test only, no upload.
 on:
   push:
     branches:
-      - main  # Trigger the workflow on push to the main branch
+      - main
+  pull_request:
+  workflow_dispatch:
 
 jobs:
   conda-build-and-upload:
-    # This job runs on the latest Ubuntu runner hosted by GitHub Actions
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        # login shell, so every step sees the conda env that setup-miniconda activates
+        shell: bash -el {0}
 
     steps:
     - name: Checkout Repository
-      uses: actions/checkout@v2
-      # This step checks out a copy of your repository.
+      uses: actions/checkout@v5
 
-    - name: Setup Miniconda
-      uses: conda-incubator/setup-miniconda@v2
+    # GitHub's runners no longer ship Miniconda, so download Miniforge (conda-forge only)
+    - name: Setup Miniforge
+      uses: conda-incubator/setup-miniconda@v3
       with:
-        activate-environment: starfish_build_env
-        python-version: 3.8  # Specify the version of Python you need
-        auto-activate-base: true
-      # This step sets up Miniconda with a specific Python version.
+        miniforge-version: latest
+        conda-remove-defaults: "true"
+        # conda-build must be in the base env for the `conda build` subcommand to exist
+        activate-environment: ""
+        auto-activate: true
 
     - name: Conda Build
       run: |
         conda config --add channels bioconda
         conda config --add channels conda-forge
-        conda install -c conda-forge gxx_linux-64
-        conda install conda-build conda-verify
+        conda install -n base -y conda-build
         conda build .
-      # This step installs conda-build and then uses it to build your Conda package.
-    
+        # record the exact file conda build wrote, for the upload step
+        echo "PACKAGE_FILE=$(conda build . --output)" >> "$GITHUB_ENV"
+
     - name: Upload starfish Package
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main'
       run: |
-        conda install -c anaconda anaconda-client
-        PACKAGE_FILES=($(find /usr/share/miniconda/conda-bld/linux-64/ -name "starfish*.tar.bz2"))
-        NUM_FILES=${#PACKAGE_FILES[@]}
-    
-        if [ "$NUM_FILES" -eq 0 ]; then
-          echo "Error: No starfish package files found."
-          exit 1
-        elif [ "$NUM_FILES" -gt 1 ]; then
-          echo "Error: Multiple starfish package files found."
+        if [ ! -f "$PACKAGE_FILE" ]; then
+          echo "Error: built package $PACKAGE_FILE not found."
           exit 1
         fi
-    
-        echo "Uploading ${PACKAGE_FILES[0]}..."
-        conda run anaconda -t ${{ secrets.ANACONDA_API_TOKEN }} upload --force "${PACKAGE_FILES[0]}"
+        conda install -n base -y -c conda-forge anaconda-client
+        echo "Uploading $PACKAGE_FILE..."
+        anaconda -t ${{ secrets.ANACONDA_API_TOKEN }} upload --force "$PACKAGE_FILE"
