@@ -7,13 +7,16 @@ use FileHandle;
 use Cwd 'abs_path';
 $|=1;
 
+# Change software version here (also update version in meta.yaml)
+my $VERSION = "1.2.0";
+
 sub usage {
 	my $message = shift;
 	my ($starfishEXE, $starfishDIR) = fileparse($0);
 	$starfishDIR = abs_path("$starfishDIR..");
 
 	my $usage = qq/
-starfish v1.0.0: a workflow for large mobile element discovery
+starfish v$VERSION: a workflow for large mobile element discovery
 https:\/\/github.com\/egluckthaler\/starfish
 
 usage: starfish <command> [args]
@@ -64,9 +67,6 @@ $starfishDIR\/db contains fastas and hmms of genes of interest, including YRs
 	}	
 	die($message);
 }
-
-# Change software version here
-my $VERSION = "1.1.0";
 
 main: {
 

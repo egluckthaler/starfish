@@ -44,7 +44,7 @@ Please cite our work if you use ```starfish``` in your research:
 [*Gluck-Thaler, E., & Vogan, A. A. (2024). Systematic identification of cargo-carrying genetic elements reveals new dimensions of eukaryotic diversity. Nucleic Acids Research, 2024-06.*](https://academic.oup.com/nar/article/52/10/5496/7660083)
 
 Many ```starfish``` commands have dependencies that are stand-alone programs in their own right. Please cite both the ```starfish``` manuscript in addition to any dependencies you may have used (see Table below for a guide). For example:
-> We used starfish v1.0.0 (Gluck-Thaler and Vogan 2024) in conjunction with metaeuk (Karin et al. 2020), mummer4 (Marcais et al 2018), and blastn (Camacho et al. 2009) to annotate and visualize *Starship* elements.
+> We used starfish (Gluck-Thaler and Vogan 2024) in conjunction with metaeuk (Karin et al. 2020), mummer4 (Marcais et al 2018), and blastn (Camacho et al. 2009) to annotate and visualize *Starship* elements.
 
 | Command | Dependency | Citation |
 |:---:|:---:|:---|
