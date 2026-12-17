@@ -26,14 +26,16 @@ jobs:
       uses: conda-incubator/setup-miniconda@v3
       with:
         miniforge-version: latest
-        activate-environment: starfish_build_env
-        auto-activate-base: false
+        conda-remove-defaults: "true"
+        # conda-build must be in the base env for the `conda build` subcommand to exist
+        activate-environment: ""
+        auto-activate: true
 
     - name: Conda Build
       run: |
         conda config --add channels bioconda
         conda config --add channels conda-forge
-        conda install -y conda-build
+        conda install -n base -y conda-build
         conda build .
         # record the exact file conda build wrote, for the upload step
         echo "PACKAGE_FILE=$(conda build . --output)" >> "$GITHUB_ENV"
@@ -45,6 +47,6 @@ jobs:
           echo "Error: built package $PACKAGE_FILE not found."
           exit 1
         fi
-        conda install -y -c conda-forge anaconda-client
+        conda install -n base -y -c conda-forge anaconda-client
         echo "Uploading $PACKAGE_FILE..."
         anaconda -t ${{ secrets.ANACONDA_API_TOKEN }} upload --force "$PACKAGE_FILE"
