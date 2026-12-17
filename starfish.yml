@@ -4,6 +4,7 @@ channels:
   - bioconda
   - defaults
 dependencies:
+  - python=3.8  # same as meta.yaml; with newer pythons the solver drops setuptools and sourmash 4.6.1 fails (no pkg_resources)
   - gxx_linux-64
   - mummer4=4.0.0
   - bedtools=2.30.0
