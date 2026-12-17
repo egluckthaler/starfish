@@ -32,10 +32,14 @@ Required, with defaults:
                          (default: 0.9)
 -c, --minCov      FLT    minimum fraction of reference alignment columns a
                          query must cover to be placed. (default: 0.5)
+-s, --support     INT    bootstrap replicates used to score each assignment.
+                         0 turns the bootstrap off. (default: 100)
 -T, --threads     INT    number of threads to use for parallel processes.
                          (default: 6)
 
 Optional:
+--noFamilyLabel   STR    label the reference set uses for captains in no family.
+                         (default: no_family)
 --graft                  also write <prefix>.placed.newick, the reference tree
                          with queries grafted onto their best placements.
 --noDistant              do not flag queries far from all references.
@@ -63,7 +67,9 @@ main: {
 		'aligner|a=s',
 		'minLWR|minlwr|l=f',
 		'minCov|mincov|c=f',
+		'support|s=i',
 		'threads|T=i',
+		'noFamilyLabel=s',
 		'graft',
 		'noDistant|nodistant',
 		'force|f',
@@ -86,7 +92,8 @@ main: {
 reference      $opts{refdir}
 aligner        $opts{aligner}
 minLWR         $opts{minLWR}
-minCov         $opts{minCov}\n\n";
+minCov         $opts{minCov}
+support        $opts{support} bootstrap replicates\n\n";
 
 	my $datestring = localtime();
 	my $OUTDIR = $opts{'outdir'};
@@ -222,27 +229,63 @@ minCov         $opts{minCov}\n\n";
 		}
 	}
 
+	##############################
+	#### SUPPORT FOR THE CALL ####
+	##############################
+
+	# two measures beyond the likelihood weight:
+	#  cladeSupport: the weakest branch support on the path from the placement up to the family's
+	#                ancestor, read from the support labels on the reference tree, plus how many
+	#                branches are on that path. These are the branches that would have to collapse
+	#                for the query to fall out of the family
+	#  bootstrap:    the fraction of alignment-site resamples that place the query in the same family
+	my ($tree, $tip2family, $outgroupLabel) = (undef, undef, undef);
+	my (%cladeSupport, %bootstrap);
+	my ($noFamilyLabel) = ($opts{'noFamilyLabel'});
+	if (scalar(@placeable) > 0) {
+		($tip2family, $outgroupLabel) = Parse_taxonomy($ref{'taxonomy'}, $ref{'outgroup'});
+		$tree = Parse_jplace_tree($jplace, $tip2family, $noFamilyLabel, $outgroupLabel);
+		%cladeSupport = %{Clade_support($jplace, $tree)};
+		if ($opts{'support'} > 0) {
+			$datestring = localtime();
+			print "[$datestring] scoring assignments with $opts{support} bootstrap replicates..\n";
+			%bootstrap = %{Bootstrap_support(\%opts, \%ref, $aligned, \@placeable, $tmp2query, $tree, $workdir, $PREFIX)};
+		}
+	}
+
 	#######################
 	#### PRINT RESULTS ####
 	#######################
 
 	$datestring = localtime();
 	print "[$datestring] summarizing family assignments..\n";
-	my ($topLevel) = Top_level_label($ref{'taxonomy'});
 	my ($txtOUT) = Open_FH("$OUTDIR/$PREFIX.family.txt");
-	my ($tsvOUT) = Open_FH("$OUTDIR/$PREFIX.family.tsv", "#captainID\tfamilyID\tstatus\tbestFamilyID\tbestLWR\tsecondFamilyID\tsecondLWR\tunassignedLWR\tdistantLWR\toutgroupLWR\talignmentCoverage\n");
+	my $supportHeader = ($opts{'support'} > 0) ? "\tbootstrap" : "";
+	my ($tsvOUT) = Open_FH("$OUTDIR/$PREFIX.family.tsv", "#captainID\tfamilyID\tstatus\tbestFamilyID\tbestLWR\tsecondFamilyID\tsecondLWR\tnoFamilyLWR\toutgroupLWR\tbranchesToFamilyRoot\tweakestBranchSupport${supportHeader}\talignmentCoverage\n");
 	my %statusCount;
 	foreach my $tmpID (@{$queryOrder}) {
 		my $queryID = $tmp2query->{$tmpID};
-		my ($familyID, $status, $bestID, $famLWR, $secondID, $secondLWR, $unassignedLWR, $distantLWR, $outgroupLWR) = ('unclassified', 'fragment', '.', '.', '.', '.', '.', '.', '.');
+		my ($familyID, $status, $bestID, $famLWR, $secondID, $secondLWR, $noFamLWR, $outgroupLWR) = ('unclassified', 'fragment', '.', '.', '.', '.', '.', '.');
 		if (exists $perQuery{$queryID}) {
-			($familyID, $status, $bestID, $famLWR, $secondID, $secondLWR, $unassignedLWR, $distantLWR, $outgroupLWR) = Call_family($perQuery{$queryID}, $topLevel, $opts{'minLWR'});
+			($familyID, $status, $bestID, $famLWR, $secondID, $secondLWR, $noFamLWR, $outgroupLWR) = Call_family($perQuery{$queryID}, $noFamilyLabel, $outgroupLabel, $opts{'minLWR'});
 		} elsif ($coverage{$tmpID} >= $opts{'minCov'}) {
 			$status = 'unplaced';
 		}
 		$statusCount{$status}++;
+		my ($branches, $weakest) = ('.', '.');
+		if (exists $cladeSupport{$queryID} && $status eq 'assigned' && $cladeSupport{$queryID}{'family'} eq $familyID) {
+			($branches, $weakest) = ($cladeSupport{$queryID}{'branches'}, $cladeSupport{$queryID}{'weakest'});
+		}
+		my @support = ();
+		if ($opts{'support'} > 0) {
+			my $value = '.';
+			if (exists $bootstrap{$tmpID} && $status eq 'assigned') {
+				$value = sprintf("%.3f", ($bootstrap{$tmpID}{$familyID} || 0) / $opts{'support'});
+			}
+			push @support, $value;
+		}
 		print $txtOUT "$queryID\t$familyID\n";
-		print $tsvOUT join("\t", $queryID, $familyID, $status, $bestID, $famLWR, $secondID, $secondLWR, $unassignedLWR, $distantLWR, $outgroupLWR, $coverage{$tmpID})."\n";
+		print $tsvOUT join("\t", $queryID, $familyID, $status, $bestID, $famLWR, $secondID, $secondLWR, $noFamLWR, $outgroupLWR, $branches, $weakest, @support, $coverage{$tmpID})."\n";
 	}
 	close($txtOUT);
 	close($tsvOUT);
@@ -254,28 +297,22 @@ minCov         $opts{minCov}\n\n";
 }
 
 sub Call_family {
-	my ($paths, $topLevel, $minLWR) = @_;
-	# $paths: taxopath => accumulated LWR, as reported by gappa examine assign
-	# the taxonomy has two levels: <topLevel>;<familyID>. Tips not in any family are labelled <topLevel> alone,
-	# the outgroup has its own top level label, and gappa adds DISTANT for long pendant branches
+	my ($labels, $noFamilyLabel, $outgroupLabel, $minLWR) = @_;
+	# $labels: taxon label => accumulated LWR, as reported by gappa examine assign.
+	# the taxonomy has one level, the familyID, plus the no-family and outgroup labels.
+	# gappa adds DISTANT for placements on long pendant branches; a query that is not close to
+	# anything in the reference belongs to no family, so its weight is counted as no-family weight
 	my %family;
-	my ($topLWR, $distantLWR, $outgroupLWR) = (0, 0, 0);
-	foreach my $path (keys %{$paths}) {
-		my @levels = split/;/, $path;
-		if ($path eq 'DISTANT') {
-			$distantLWR += $paths->{$path};
-		} elsif ($levels[0] ne $topLevel) {
-			$outgroupLWR += $paths->{$path} if (scalar(@levels) == 1);
-		} elsif (scalar(@levels) == 1) {
-			$topLWR = $paths->{$path};
-		} elsif (scalar(@levels) == 2) {
-			$family{$levels[1]} = $paths->{$path};
+	my ($noFamLWR, $outgroupLWR) = (0, 0);
+	foreach my $label (keys %{$labels}) {
+		if ($label eq 'DISTANT' || $label eq $noFamilyLabel) {
+			$noFamLWR += $labels->{$label};
+		} elsif ($label eq $outgroupLabel) {
+			$outgroupLWR += $labels->{$label};
+		} else {
+			$family{$label} = $labels->{$label};
 		}
 	}
-	my $familySum = 0;
-	$familySum += $family{$_} foreach (keys %family);
-	my $unassignedLWR = $topLWR - $familySum;
-	$unassignedLWR = 0 if ($unassignedLWR < 0);
 
 	my @ranked = sort { $family{$b} <=> $family{$a} || ncmp($a, $b) } keys %family;
 	my ($bestID, $bestLWR) = (defined $ranked[0]) ? ($ranked[0], $family{$ranked[0]}) : ('.', 0);
@@ -284,16 +321,306 @@ sub Call_family {
 	my ($familyID, $status) = ('unclassified', 'ambiguous');
 	if ($bestLWR >= $minLWR) {
 		($familyID, $status) = ($bestID, 'assigned');
-	} elsif ($distantLWR >= $minLWR) {
-		$status = 'distant';
+	} elsif ($noFamLWR >= $minLWR) {
+		$status = 'no_family';
 	} elsif ($outgroupLWR >= $minLWR) {
 		$status = 'outgroup';
-	} elsif ($unassignedLWR >= $minLWR) {
-		$status = 'no_family';
 	}
-	my ($famLWR, $secLWR, $unaLWR, $disLWR, $outLWR) = map { sprintf("%.3f", $_) } ($bestLWR, $secondLWR, $unassignedLWR, $distantLWR, $outgroupLWR);
+	my ($famLWR, $secLWR, $noLWR, $outLWR) = map { sprintf("%.3f", $_) } ($bestLWR, $secondLWR, $noFamLWR, $outgroupLWR);
 	$secLWR = '.' if ($secondID eq '.');
-	return($familyID, $status, $bestID, $famLWR, $secondID, $secLWR, $unaLWR, $disLWR, $outLWR);
+	return($familyID, $status, $bestID, $famLWR, $secondID, $secLWR, $noLWR, $outLWR);
+}
+
+sub Parse_taxonomy {
+	my ($taxonomyFile, $outgroupFile) = @_;
+	my %tip2family;
+	open(my $IN, '<', $taxonomyFile) or usage("\nError: can't open $taxonomyFile for reading\n");
+	while (my $line = <$IN>) {
+		chomp $line;
+		my ($tip, $label) = split("\t", $line);
+		next if (not defined $label);
+		$tip2family{$tip} = $label;
+	}
+	close($IN);
+	my $outgroupLabel = 'outgroup';
+	if (-f $outgroupFile) {
+		open(my $OG, '<', $outgroupFile) or usage("\nError: can't open $outgroupFile for reading\n");
+		my $firstOutgroup = <$OG>;
+		close($OG);
+		if (defined $firstOutgroup) {
+			chomp $firstOutgroup;
+			$outgroupLabel = $tip2family{$firstOutgroup} if (exists $tip2family{$firstOutgroup});
+		}
+	}
+	return(\%tip2family, $outgroupLabel);
+}
+
+sub Parse_jplace_tree {
+	my ($jplaceFile, $tip2family) = @_;
+	# the tree in a jplace file is the reference tree with {edge} numbers added. Parse it so that,
+	# for any placement edge, we know which family lies below it and can walk up towards the root
+	my ($newick) = Read_jplace_tree($jplaceFile);
+	my ($root, $edge2node) = Parse_newick($newick);
+	Annotate_node($root, $tip2family);
+	my %familyRoot;
+	Find_family_roots($root, \%familyRoot);
+	return({'root' => $root, 'edge2node' => $edge2node, 'familyRoot' => \%familyRoot, 'newick' => $newick});
+}
+
+sub Read_jplace_tree {
+	my ($jplaceFile) = @_;
+	my $datestring = localtime();
+	open(my $IN, '<', $jplaceFile) or usage("\nError: can't open $jplaceFile for reading\n");
+	my $json = join("", <$IN>);
+	close($IN);
+	$json =~ m/"tree"\s*:\s*"((?:[^"\\]|\\.)*)"/s or die "\n\n[$datestring] error: could not find a tree in $jplaceFile, exiting..\n";
+	my $newick = $1;
+	$newick =~ s/\\"/"/g;
+	return($newick);
+}
+
+sub Parse_newick {
+	my ($newick) = @_;
+	# nodes carry: children, parent, name (tip name or support label), edge (jplace edge number)
+	my $datestring = localtime();
+	my @chars = split//, $newick;
+	my $i = 0;
+	my %edge2node;
+
+	my $parse_node;
+	$parse_node = sub {
+		my $node = {'children' => [], 'parent' => undef, 'name' => '', 'edge' => undef};
+		if (defined $chars[$i] && $chars[$i] eq '(') {
+			$i++;
+			while (1) {
+				my $child = $parse_node->();
+				$child->{'parent'} = $node;
+				push @{$node->{'children'}}, $child;
+				if (defined $chars[$i] && $chars[$i] eq ',') { $i++; next; }
+				if (defined $chars[$i] && $chars[$i] eq ')') { $i++; last; }
+				die "\n\n[$datestring] error: could not parse the reference tree near character $i, exiting..\n";
+			}
+		}
+		# node label, which is a tip name or an internal support value
+		my $name = '';
+		while (defined $chars[$i] && $chars[$i] !~ m/[,\(\):;\{]/) {
+			$name .= $chars[$i];
+			$i++;
+		}
+		$name =~ s/^\s+|\s+$//g;
+		$name =~ s/^'|'$//g;
+		$node->{'name'} = $name;
+		# branch length, then the jplace edge number, in either order
+		foreach my $pass (1, 2) {
+			if (defined $chars[$i] && $chars[$i] eq ':') {
+				$i++;
+				while (defined $chars[$i] && $chars[$i] !~ m/[,\(\);\{]/) { $i++; }
+			}
+			if (defined $chars[$i] && $chars[$i] eq '{') {
+				$i++;
+				my $edge = '';
+				while (defined $chars[$i] && $chars[$i] ne '}') { $edge .= $chars[$i]; $i++; }
+				$i++;
+				$node->{'edge'} = $edge;
+				$edge2node{$edge} = $node;
+			}
+		}
+		return($node);
+	};
+
+	my $root = $parse_node->();
+	return($root, \%edge2node);
+}
+
+sub Annotate_node {
+	my ($node, $tip2family) = @_;
+	# post-order: count the tips below each node and the families they belong to
+	my %families;
+	my $tips = 0;
+	if (scalar(@{$node->{'children'}}) == 0) {
+		$tips = 1;
+		my $family = (exists $tip2family->{$node->{'name'}}) ? $tip2family->{$node->{'name'}} : '.';
+		$families{$family} = 1;
+	} else {
+		foreach my $child (@{$node->{'children'}}) {
+			Annotate_node($child, $tip2family);
+			$tips += $child->{'tips'};
+			$families{$_} += $child->{'families'}{$_} foreach (keys %{$child->{'families'}});
+		}
+	}
+	$node->{'tips'} = $tips;
+	$node->{'families'} = \%families;
+	return();
+}
+
+sub Find_family_roots {
+	my ($node, $familyRoot) = @_;
+	# the highest node whose descendants are all one family is that family's root. A family that is
+	# not monophyletic on the reference tree has several such nodes; keep the largest
+	my @families = keys %{$node->{'families'}};
+	if (scalar(@families) == 1 && $families[0] ne '.') {
+		my $family = $families[0];
+		if (!exists($familyRoot->{$family}) || $familyRoot->{$family}{'tips'} < $node->{'tips'}) {
+			$familyRoot->{$family} = $node;
+		}
+		return();
+	}
+	Find_family_roots($_, $familyRoot) foreach (@{$node->{'children'}});
+	return();
+}
+
+sub Clade_support {
+	my ($jplaceFile, $tree) = @_;
+	# for each query, walk from its best placement up to the root of the family it was placed in,
+	# and report how many branches are on that path and the weakest support among them. These are
+	# the branches that would have to collapse for the query to leave the family
+	my ($placements) = Parse_jplace_placements($jplaceFile);
+	my %support;
+	foreach my $name (keys %{$placements}) {
+		my $edge = $placements->{$name}{'edge'};
+		next if (not exists $tree->{'edge2node'}{$edge});
+		my $node = $tree->{'edge2node'}{$edge};
+		my ($family) = Node_family($node);
+		next if ($family eq '.' || $family eq 'mixed');
+		next if (not exists $tree->{'familyRoot'}{$family});
+		my $familyRoot = $tree->{'familyRoot'}{$family};
+		my ($branches, $weakest, $weakestKey) = (0, '.', undef);
+		my $walk = $node;
+		while (defined $walk) {
+			if (scalar(@{$walk->{'children'}}) > 0) {
+				$branches++;
+				my ($key) = Support_key($walk->{'name'});
+				if (defined $key && (!defined($weakestKey) || $key < $weakestKey)) {
+					($weakest, $weakestKey) = ($walk->{'name'}, $key);
+				}
+			}
+			last if ($walk == $familyRoot);
+			$walk = $walk->{'parent'};
+		}
+		$support{$name} = {'family' => $family, 'branches' => $branches, 'weakest' => $weakest};
+	}
+	return(\%support);
+}
+
+sub Support_key {
+	my ($label) = @_;
+	# IQ-TREE writes SH-aLRT support (%) / ultrafast bootstrap support (%) at each internal node;
+	# rank on the ultrafast bootstrap first, since that is the more conservative of the two
+	return(undef) if (!defined($label) || $label !~ m/\d/);
+	my @values = ($label =~ m/([\d\.]+)/g);
+	return(undef) if (scalar(@values) == 0);
+	return($values[1] + ($values[0] / 1000)) if (scalar(@values) > 1);
+	return($values[0]);
+}
+
+sub Node_family {
+	my ($node) = @_;
+	my @families = keys %{$node->{'families'}};
+	return($families[0]) if (scalar(@families) == 1);
+	return('mixed');
+}
+
+sub Parse_jplace_placements {
+	my ($jplaceFile) = @_;
+	# the single best placement of each query, without pulling in a JSON parser. Each placement is
+	# {"p":[[edge, likelihood, LWR, distal, pendant], ...], "n":["queryID"]}
+	my $datestring = localtime();
+	open(my $IN, '<', $jplaceFile) or usage("\nError: can't open $jplaceFile for reading\n");
+	my $json = join("", <$IN>);
+	close($IN);
+	$json =~ m/"fields"\s*:\s*\[(.*?)\]/s or die "\n\n[$datestring] error: could not find the fields in $jplaceFile, exiting..\n";
+	my @fields = ($1 =~ m/"([^"]+)"/g);
+	my %index;
+	$index{$fields[$_]} = $_ foreach (0 .. $#fields);
+	die "\n\n[$datestring] error: $jplaceFile has no edge_num or like_weight_ratio field, exiting..\n" if (!exists($index{'edge_num'}) || !exists($index{'like_weight_ratio'}));
+
+	my %best;
+	while ($json =~ m/"p"\s*:\s*\[((?:\s*\[[^\]]*\]\s*,?)+)\s*\]\s*,\s*"n(?:m)?"\s*:\s*\[([^\]]*)\]/gs) {
+		my ($rows, $nameBlock) = ($1, $2);
+		my ($bestEdge, $bestLWR);
+		foreach my $row ($rows =~ m/\[([^\[\]]*)\]/g) {
+			my @values = split/\s*,\s*/, $row;
+			next if (scalar(@values) <= $index{'like_weight_ratio'});
+			my $lwr = $values[$index{'like_weight_ratio'}];
+			if (!defined($bestLWR) || $lwr > $bestLWR) {
+				($bestLWR, $bestEdge) = ($lwr, $values[$index{'edge_num'}]);
+			}
+		}
+		next if (not defined $bestEdge);
+		$bestEdge =~ s/\s//g;
+		foreach my $queryName ($nameBlock =~ m/"((?:[^"\\]|\\.)*)"/g) {
+			$queryName =~ s/\\"/"/g;
+			$queryName =~ s/\\\\/\\/g;
+			$best{$queryName} = {'edge' => $bestEdge, 'lwr' => $bestLWR};
+		}
+	}
+	die "\n\n[$datestring] error: could not parse any placements from $jplaceFile, exiting..\n" if (scalar(keys %best) == 0);
+	return(\%best);
+}
+
+sub Bootstrap_support {
+	my ($opts, $ref, $aligned, $placeable, $tmp2query, $tree, $workdir, $PREFIX) = @_;
+	# resample the columns of the reference alignment and of the queries together, place again,
+	# and count how often each query lands in each family. This is the placement equivalent of a
+	# bootstrap value: it asks how much the assignment depends on which alignment columns were used
+	my $datestring = localtime();
+	my $bootDir = "$workdir/bootstrap";
+	system("mkdir -p $bootDir");
+	my ($refSeqs, $refOrder) = Read_fasta_ordered($ref->{'afa'});
+	my $length = length($refSeqs->{$refOrder->[0]});
+	my %counts;
+	my $model = Read_model($ref->{'model'});
+
+	foreach my $replicate (1 .. $opts->{'support'}) {
+		my @columns = map { int(rand($length)) } (1 .. $length);
+		my ($refOUT) = Open_FH("$bootDir/ref.afa");
+		foreach my $seqID (@{$refOrder}) {
+			print $refOUT ">$seqID\n".join("", map { substr($refSeqs->{$seqID}, $_, 1) } @columns)."\n";
+		}
+		close($refOUT);
+		my ($queryOUT) = Open_FH("$bootDir/query.afa");
+		foreach my $tmpID (@{$placeable}) {
+			print $queryOUT ">$tmpID\n".join("", map { substr($aligned->{$tmpID}, $_, 1) } @columns)."\n";
+		}
+		close($queryOUT);
+
+		my ($failCheck) = system("epa-ng --redo --threads $opts->{threads} --ref-msa $bootDir/ref.afa --tree $ref->{newick} --query $bootDir/query.afa --model '$model' --outdir $bootDir > $bootDir/epa-ng.log 2>&1");
+		$datestring = localtime();
+		if ($failCheck != 0) { die "\n\n[$datestring] error: could not execute epa-ng for bootstrap replicate $replicate, see $bootDir/epa-ng.log, exiting..\n$!\n";}
+
+		my ($placements) = Parse_jplace_placements("$bootDir/epa_result.jplace");
+		foreach my $tmpID (@{$placeable}) {
+			next if (not exists $placements->{$tmpID});
+			my $edge = $placements->{$tmpID}{'edge'};
+			next if (not exists $tree->{'edge2node'}{$edge});
+			my ($family) = Node_family($tree->{'edge2node'}{$edge});
+			$counts{$tmpID}{$family}++;
+		}
+		if ($replicate % 10 == 0) {
+			$datestring = localtime();
+			print "[$datestring] bootstrap replicate $replicate of $opts->{support}\n";
+		}
+	}
+	return(\%counts);
+}
+
+sub Read_fasta_ordered {
+	my ($file) = @_;
+	my (%seqs, @order, $header);
+	open(my $IN, '<', $file) or usage("\nError: can't open $file for reading\n");
+	while (my $line = <$IN>) {
+		chomp $line;
+		next if ($line =~ m/^\s*$/);
+		if ($line =~ m/^>(\S+)/) {
+			$header = $1;
+			push @order, $header;
+			$seqs{$header} = "";
+		} else {
+			$line =~ s/\s//g;
+			$seqs{$header} .= $line;
+		}
+	}
+	return(\%seqs, \@order);
 }
 
 sub Parse_per_query {
@@ -310,22 +637,6 @@ sub Parse_per_query {
 		$perQuery{$name}{$taxopath} = $aLWR;
 	}
 	return(\%perQuery);
-}
-
-sub Top_level_label {
-	my ($taxonomyFile) = @_;
-	# the most common first level of the taxonomy is the label shared by all ingroup tips
-	my %count;
-	open(my $IN, '<', $taxonomyFile) or usage("\nError: can't open $taxonomyFile for reading\n");
-	while (my $line = <$IN>) {
-		chomp $line;
-		my ($tip, $path) = split("\t", $line);
-		next if (not defined $path);
-		my ($top) = split/;/, $path;
-		$count{$top}++;
-	}
-	my ($topLevel) = sort { $count{$b} <=> $count{$a} } keys %count;
-	return($topLevel);
 }
 
 sub Rename_jplace {
@@ -403,7 +714,7 @@ sub Ref_files {
 		'afa'      => "$refdir/captainRefs.afa",
 		'newick'   => "$refdir/captainRefs.newick",
 		'model'    => "$refdir/captainRefs.model",
-		'hmm'      => "$refdir/captainRefs.hmm",
+		'hmm'      => "$refdir/captainRefs.align.hmm",
 		'taxonomy' => "$refdir/captainRefs.taxonomy.tsv",
 		'outgroup' => "$refdir/captainRefs.outgroup.txt",
 	);
@@ -436,6 +747,12 @@ sub Opts_check {
 		$opts->{'minLWR'} = 0.9;
 	} elsif ($opts->{'minLWR'} <= 0 || $opts->{'minLWR'} > 1) {
 		usage("\nError: --minLWR must be greater than 0 and at most 1\n");
+	}
+	$opts->{'noFamilyLabel'} = 'no_family' if (not defined $opts->{'noFamilyLabel'});
+	if (not defined $opts->{'support'}) {
+		$opts->{'support'} = 100;
+	} elsif ($opts->{'support'} < 0) {
+		usage("\nError: --support must be 0 or a positive integer\n");
 	}
 	if (not defined $opts->{'minCov'}) {
 		$opts->{'minCov'} = 0.5;

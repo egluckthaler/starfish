@@ -1,5 +1,5 @@
 HMMER3/f [3.3.2 | Nov 2020]
-NAME  captainRefs
+NAME  captainRefsAlign
 LENG  692
 ALPH  amino
 RF    yes
@@ -7,7 +7,7 @@ MM    no
 CONS  yes
 CS    no
 MAP   yes
-DATE  Thu Dec 17 20:33:45 2026
+DATE  Thu Dec 17 21:16:02 2026
 NSEQ  1029
 EFFN  10.986980
 CKSUM 966693826

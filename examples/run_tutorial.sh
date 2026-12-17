@@ -156,7 +156,7 @@ gene_finder(){
     mkdir geneFinder
 
     # de novo annotate tyrs with the provided YR HMM and amino acid queries
-    sf annotate annotate -T "$THREADS" -x macpha6_tyr -a ome2assembly.txt -g ome2gff.txt -p "$STARFISHDIR/db/captainRefs/captains.hmm" -P "$STARFISHDIR/db/captainRefs/captainRefs.faa" -i tyr -o geneFinder/
+    sf annotate annotate -T "$THREADS" -x macpha6_tyr -a ome2assembly.txt -g ome2gff.txt -p "$STARFISHDIR/db/captainRefs/captainRefs_1028.hmm" -P "$STARFISHDIR/db/captainRefs/captainRefs_1028.fasta" -i tyr -o geneFinder/
 
     # consolidate the newly predicted gene coordinates with the existing gff3
     sf consolidate consolidate -o ./ -g macpha6.gff3 -G geneFinder/macpha6_tyr.filt_intersect.gff

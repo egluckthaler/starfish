@@ -38,10 +38,10 @@ Required:
 Required, with defaults:
 -T, --threads     INT    number of threads to use for parallel processes.
                          (default: 4)
---topLabel        STR    taxonomy label for all ingroup sequences.
-                         (default: Starship)
---outgroupLabel   STR    taxonomy label for the outgroup.
-                         (default: Outgroup)
+--noFamilyLabel   STR    label for reference captains that are in no family.
+                         (default: no_family)
+--outgroupLabel   STR    label for the outgroup.
+                         (default: outgroup)
 
 Optional:
 -h, --help               print more details and exit.
@@ -71,7 +71,7 @@ main: {
 		'proteins|p=s',
 		'outdir|o=s',
 		'threads|T=i',
-		'topLabel=s',
+		'noFamilyLabel=s',
 		'outgroupLabel=s',
 		'h|help');
 	Opts_check(\%opts);
@@ -113,6 +113,7 @@ main: {
 	push @problems, "sequences in the alignment have different lengths: ".join(", ", sort { $a <=> $b } keys %lengths) if (scalar(keys %lengths) > 1);
 	foreach my $familyID (values %{$families}) {
 		push @problems, "family name '$familyID' contains ';', which gappa reads as a taxonomy level" if ($familyID =~ m/;/);
+		push @problems, "family name '$familyID' collides with --noFamilyLabel or --outgroupLabel" if ($familyID eq $opts{'noFamilyLabel'} || $familyID eq $opts{'outgroupLabel'});
 	}
 	if (scalar(@problems) > 0) {
 		print STDERR "[$datestring] error: the input files do not agree:\n";
@@ -161,7 +162,7 @@ main: {
 	# --hand with an all-'x' RF line makes every alignment column a match state, so hmmalign
 	# returns queries in the reference alignment's columns
 	Print_stockholm("$evalDir/captainRefs.sto", $msa, $msaOrder, 1);
-	($failCheck) = system("hmmbuild --hand --amino -n captainRefs $OUTDIR/captainRefs.hmm $evalDir/captainRefs.sto > $evalDir/hmmbuild.log 2>&1");
+	($failCheck) = system("hmmbuild --hand --amino -n captainRefsAlign $OUTDIR/captainRefs.align.hmm $evalDir/captainRefs.sto > $evalDir/hmmbuild.log 2>&1");
 	$datestring = localtime();
 	if ($failCheck != 0) { die "\n\n[$datestring] error: could not execute hmmbuild on commandline, see $evalDir/hmmbuild.log, exiting..\n$!\n";}
 
@@ -175,9 +176,9 @@ main: {
 		if (exists $isOutgroup{$seqID}) {
 			print $taxOUT "$seqID\t$opts{outgroupLabel}\n";
 		} elsif (exists $families->{$seqID}) {
-			print $taxOUT "$seqID\t$opts{topLabel};$families->{$seqID}\n";
+			print $taxOUT "$seqID\t$families->{$seqID}\n";
 		} else {
-			print $taxOUT "$seqID\t$opts{topLabel}\n";
+			print $taxOUT "$seqID\t$opts{noFamilyLabel}\n";
 		}
 	}
 	close($taxOUT);
@@ -194,12 +195,12 @@ main: {
 	$datestring = localtime();
 	print "[$datestring] building the captain HMM for starfish annotate..\n";
 	Print_stockholm("$evalDir/captainAnnotate.sto", $msa, [grep { !exists $isOutgroup{$_} } @{$msaOrder}], 0);
-	($failCheck) = system("hmmbuild --amino -n captains $OUTDIR/captains.hmm $evalDir/captainAnnotate.sto >> $evalDir/hmmbuild.log 2>&1");
+	($failCheck) = system("hmmbuild --amino -n captainRefs $OUTDIR/captainRefs_1028.hmm $evalDir/captainAnnotate.sto >> $evalDir/hmmbuild.log 2>&1");
 	$datestring = localtime();
 	if ($failCheck != 0) { die "\n\n[$datestring] error: could not execute hmmbuild for the annotation HMM, see $evalDir/hmmbuild.log, exiting..\n$!\n";}
 
 	# full length captains for metaeuk in starfish annotate
-	Print_fasta("$OUTDIR/captainRefs.faa", $proteins, $proteinOrder);
+	Print_fasta("$OUTDIR/captainRefs_1028.fasta", $proteins, $proteinOrder);
 
 	################
 	#### README ####
@@ -218,13 +219,13 @@ Built with aux/buildFamilyRefs.pl on $datestring.
 
 | File | Contents |
 | --- | --- |
-| captainRefs.faa | ".scalar(@{$proteinOrder})." full length reference captains (starfish annotate -P) |
-| captains.hmm | one profile HMM built from all ".(scalar(@{$msaOrder}) - scalar(@outgroups))." reference captains (starfish annotate -p) |
+| captainRefs_1028.fasta | ".scalar(@{$proteinOrder})." full length reference captains (starfish annotate -P) |
+| captainRefs_1028.hmm | one profile HMM built from all ".(scalar(@{$msaOrder}) - scalar(@outgroups))." reference captains (starfish annotate -p) |
 | captainRefs.afa | reference alignment, ".scalar(@{$msaOrder})." sequences x ".(keys %lengths)[0]." columns, outgroup included |
 | captainRefs.newick | reference tree, branch lengths re-optimized with raxml-ng --evaluate |
 | captainRefs.model | substitution model for epa-ng, parameters spelled out |
-| captainRefs.hmm | HMM of the whole alignment, every column a match state (for hmmalign) |
-| captainRefs.taxonomy.tsv | gappa taxon file: $opts{topLabel};familyID, $opts{topLabel} alone for sequences in no family |
+| captainRefs.align.hmm | HMM of the whole alignment, every column a match state; used only to align queries to the reference |
+| captainRefs.taxonomy.tsv | gappa taxon file: one familyID per reference, '$opts{noFamilyLabel}' for references in no family |
 | captainRefs.outgroup.txt | outgroup sequence(s) |
 
 Inputs: ".join(", ", map { basename($_) } ($opts{msa}, $opts{tree}, $opts{families}, $opts{proteins})).".
@@ -379,7 +380,7 @@ sub Opts_check {
 	} elsif ($opts->{'threads'} !~ m/^\d+$/) {
 		usage("\nError: the argument for --threads must be an integer\n");
 	}
-	$opts->{'topLabel'} = 'Starship' if (not defined $opts->{'topLabel'});
-	$opts->{'outgroupLabel'} = 'Outgroup' if (not defined $opts->{'outgroupLabel'});
-	usage("\nError: --topLabel and --outgroupLabel must differ\n") if ($opts->{'topLabel'} eq $opts->{'outgroupLabel'});
+	$opts->{'noFamilyLabel'} = 'no_family' if (not defined $opts->{'noFamilyLabel'});
+	$opts->{'outgroupLabel'} = 'outgroup' if (not defined $opts->{'outgroupLabel'});
+	usage("\nError: --noFamilyLabel and --outgroupLabel must differ\n") if ($opts->{'noFamilyLabel'} eq $opts->{'outgroupLabel'});
 }
