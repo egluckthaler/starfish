@@ -52,18 +52,18 @@ section(){
 # Edit these values when a change to starfish is meant to change the results.
 # Printed lines are matched anywhere in the named log; counts must match exactly.
 
-EXPECT_ANNOTATE="found 1 new tyr genes and 9 tyr genes that overlap with 11 existing genes"
-EXPECT_SKETCH="found 10 neighborhoods containing input query genes"
-EXPECT_INSERT="found element boundaries and insertion sites for 7 tyr captains out of 10 input captains"
+EXPECT_ANNOTATE="found 1 new tyr genes and 11 tyr genes that overlap with 13 existing genes"
+EXPECT_SKETCH="found 12 neighborhoods containing input query genes"
+EXPECT_INSERT="found element boundaries and insertion sites for 7 tyr captains out of 12 input captains"
 EXPECT_INSERT_ROUND2="found 0 tyr captains with candidate insertion site boundaries"
 EXPECT_COVERAGE_ELEMENTS=2                        # elements in each coverage test
 EXPECT_COVERAGE_MIN=0.95                          # minimum fracCov for each element
 EXPECT_FLANK="starfish flank was retired in v1.2.0"
 EXPECT_DEREPLICATE="found 5 regions with at least 1 cross-referenced element-insertion site pair"
 EXPECT_ELEMENTS=7
-EXPECT_FAMILIES="prometheusFam:1 voyagerFam:6"   # familyID:count, sorted by familyID
+EXPECT_FAMILIES="Ananke:1 Cephalus:6"             # familyID:count, sorted by familyID
 EXPECT_NAVISHAP_REGIONS="5 navis0001-hap0001
-1 navis0003-hap0002"                              # 'count navisHapID' lines; empty = report only
+1 navis0004-hap0002"                              # 'count navisHapID' lines; empty = report only
 
 ## parse options
 THREADS=2

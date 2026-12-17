@@ -373,9 +373,27 @@ sub Read_jplace_tree {
 	open(my $IN, '<', $jplaceFile) or usage("\nError: can't open $jplaceFile for reading\n");
 	my $json = join("", <$IN>);
 	close($IN);
-	$json =~ m/"tree"\s*:\s*"((?:[^"\\]|\\.)*)"/s or die "\n\n[$datestring] error: could not find a tree in $jplaceFile, exiting..\n";
-	my $newick = $1;
-	$newick =~ s/\\"/"/g;
+	# scan for the quoted value by hand: the tree string is tens of kilobytes, which overruns
+	# perl's regex recursion limit
+	my $start = index($json, '"tree"');
+	die "\n\n[$datestring] error: could not find a tree in $jplaceFile, exiting..\n" if ($start < 0);
+	$start = index($json, '"', $start + 6);
+	$start = index($json, '"', $start + 1) if (substr($json, $start, 2) eq '":');
+	die "\n\n[$datestring] error: could not find a tree in $jplaceFile, exiting..\n" if ($start < 0);
+	my $newick = "";
+	my $i = $start + 1;
+	while ($i < length($json)) {
+		my $char = substr($json, $i, 1);
+		if ($char eq '\\') {
+			$newick .= substr($json, $i + 1, 1);
+			$i += 2;
+			next;
+		}
+		last if ($char eq '"');
+		$newick .= $char;
+		$i++;
+	}
+	die "\n\n[$datestring] error: the tree in $jplaceFile looks empty, exiting..\n" if ($newick !~ m/\(/);
 	return($newick);
 }
 
