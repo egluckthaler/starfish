@@ -56,6 +56,7 @@ EXPECT_ANNOTATE="found 1 new tyr genes and 9 tyr genes that overlap with 11 exis
 EXPECT_SKETCH="found 10 neighborhoods containing input query genes"
 EXPECT_INSERT="found element boundaries and insertion sites for 7 tyr captains out of 10 input captains"
 EXPECT_INSERT_ROUND2="found 0 tyr captains with candidate insertion site boundaries"
+EXPECT_FLANK="starfish flank was retired in v1.2.0"
 EXPECT_DEREPLICATE="found 5 regions with at least 1 cross-referenced element-insertion site pair"
 EXPECT_ELEMENTS=7
 EXPECT_FAMILIES="prometheusFam:1 voyagerFam:6"   # familyID:count, sorted by familyID
@@ -177,6 +178,10 @@ element_finder(){
 
     # pick reference boundaries, identify overlaps, name sites, find captain and cargo genes
     sf summarize summarize -a ome2assembly.txt -b elementFinder/macpha6.insert.bed -x macpha6 -o elementFinder/ -S elementFinder/macpha6.insert.stats -g ome2consolidatedGFF.txt -A ann/macph6.gene2emap.txt -t geneFinder/macpha6_tyr.filt_intersect.ids
+
+    # starfish flank was retired in v1.2.0: it must stop with an error status and say so
+    # (the printed line is checked at the end)
+    starfish flank > logs/flank.log 2>&1 && die "starfish flank should exit with an error status since it was retired" || true
 
     # add colors to features of interest for genome browsers
     awk '{
@@ -302,6 +307,7 @@ check_output(){
     check_line sketch "$EXPECT_SKETCH"
     check_line insert "$EXPECT_INSERT"
     check_line insert_round2 "$EXPECT_INSERT_ROUND2"
+    check_line flank "$EXPECT_FLANK"
     check_line dereplicate "$EXPECT_DEREPLICATE"
 
     # number of elements and their families
