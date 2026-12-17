@@ -7,6 +7,7 @@ use Getopt::Long qw(:config auto_abbrev no_ignore_case);
 use Sort::Naturally;
 use Storable;
 use FileHandle;
+use POSIX ();
 $|=1;
 # Fishtank lib
 use Fishtank::Utils qw(Commandline_check Open_FH dim_1_hash Fasta_hash);
@@ -22,9 +23,9 @@ Required:
 -m, --mode        STR    read library type, either 'paired' or 'single'.
 -r, --reads       FILE   2 or 3-column tsv: sampleID, read fastq1, read fastq2 if
                          --mode paired
--l, --lib         FILE   nucleotide fasta file of full length reference element(s). 
-                         Individual mapping jobs will be launches for each sequence 
-												 in the fasta file.
+-l, --lib         FILE   nucleotide fasta file of full length reference element(s).
+                         Reads are mapped to each element separately, so a read
+                         similar to several elements counts towards each of them.
 -x, --prefix      STR    prefix for naming all output files.
 -o, --outdir      DIR    output directory.
 
@@ -33,10 +34,10 @@ Required, with defaults:
                          (default: 5)
 -a, --aligner     STR    alignment software to use, 'minimap2' or 'strobealign'
                          (default: strobealign)
--B, --batch_size  INT    number of sequences to process in parallel.
+-B, --batch_size  INT    number of elements to map to in parallel.
                          (default: 10)
--T, --threads     INT    number of threads to use for alignment and samtools jobs.
-												 threads will be distributed evenly across processes.
+-T, --threads     INT    number of threads to use for alignment and samtools jobs,
+                         split evenly across the --batch_size processes.
                          (default: 1)
 --minimapopts     STR    options to pass to minimap2
                          (default: \\'-ax sr\\')
@@ -46,11 +47,12 @@ Required, with defaults:
                          (default: off)
 --mapq            INT    minimum mapping quality for filtered reads
                          (default: 10)
---flags           STR    SAM flags to filter, comma-separated
+--flags           STR    SAM flags to filter with --filter, comma-separated:
+                         F<INT> excludes and f<INT> requires reads with that flag
                          (default: 'F4,F256')
 
 Optional:
--c, --clean       STR    remove all intermediate mapping files
+-c, --clean              remove all intermediate mapping files
 -h, --help               print more details and exit.
 
 /;
@@ -127,56 +129,56 @@ strobealign            $opts{strobeopts} -t $opts{threads}\n\n";
 	#### MAP READS AND CALCULATE COVERAGE ####
 	##########################################
 	
-	# Create temporary directory for individual fasta files
+	# Each element is mapped on its own, one process per element, with --batch_size
+	# processes running at a time. Mapping to one element at a time means reads are not
+	# split between similar elements, and coverage never depends on matching element
+	# names between the fasta file and the aligner output (headers may contain spaces).
 	my $temp_dir = "$opts{outdir}/$opts{prefix}.temp";
 	mkdir $temp_dir unless -d $temp_dir;
 
-	# Write each sequence to a separate fasta file and prepare batch processing
-	my @seq_batches;
-	my $batch_size = $opts{'batch_size'} // 10;  # Default to 10 if not specified
-	my $threads = $opts{'threads'} // 1;  # Default to 1 if not specified
-	my $threads_per_process = int($threads / $batch_size);
-	$threads_per_process = 1 if $threads_per_process < 1;  # Ensure at least 1 thread per process
-	
-	# Warn if threads aren't evenly distributed
-	if ($opts{'threads'} > $batch_size && ($opts{'threads'} % $batch_size) != 0) {
-		print "Warning: $opts{'threads'} threads cannot be evenly divided among $batch_size processes.\n",
-			  "Using $threads_per_process thread(s) per process ",
-			  "($opts{'threads'} - ", ($opts{'threads'} % $batch_size), " threads will be unused).\n";
-	} else {
-		print "Running with $batch_size parallel processes, $threads_per_process thread(s) each\n";
+	my $batch_size = $opts{'batch_size'};
+	my $threads_per_process = int($opts{'threads'} / $batch_size);
+	$threads_per_process = 1 if $threads_per_process < 1;
+	$datestring = localtime();
+	if ($opts{'threads'} < $batch_size) {
+		print "[$datestring] warning: --threads ($opts{threads}) is less than --batch_size ($batch_size), so each of the $batch_size processes will use 1 thread\n";
+	} elsif ($opts{'threads'} % $batch_size != 0) {
+		print "[$datestring] warning: --threads ($opts{threads}) is not a multiple of --batch_size ($batch_size), so ".($opts{'threads'} % $batch_size)." thread(s) will be unused\n";
 	}
+	print "[$datestring] mapping reads to each of ".scalar(keys %{$elementLib})." elements separately, $batch_size at a time with $threads_per_process thread(s) each\n";
 
-	my @current_batch;
-	my %safe_names;  # Store mapping between original and safe names
-	
-	foreach my $seqID (keys %{$elementLib}) {
-		# Create a safe filename by replacing problematic characters
+	# write each element to its own fasta file. File names are made safe for the shell and
+	# numbered, so that element IDs differing only in special characters can't collide
+	my (@seq_batches, @current_batch, %safe2seq);
+	my $seqCount = 0;
+	foreach my $seqID (nsort keys %{$elementLib}) {
+		$seqCount++;
 		my $safe_id = $seqID;
-		$safe_id =~ s/[^a-zA-Z0-9._-]/_/g;  # Replace any non-alphanumeric chars with underscore
-		$safe_names{$safe_id} = $seqID;  # Store mapping
-		
+		$safe_id =~ s/[^a-zA-Z0-9._-]/_/g;
+		$safe_id = "$seqCount.$safe_id";
+		$safe2seq{$safe_id} = $seqID;
+
 		my $seq_file = "$temp_dir/$safe_id.fa";
-		open(my $SEQ_OUT, '>', $seq_file) or die "Could not open $seq_file for writing: $!";
-		print $SEQ_OUT ">$seqID\n$elementLib->{$seqID}\n";  # Use original seqID in fasta header
+		open(my $SEQ_OUT, '>', $seq_file) or die "\n\n[$datestring] error: could not open $seq_file for writing, exiting..\n$!\n";
+		print $SEQ_OUT ">$seqID\n$elementLib->{$seqID}\n";
 		close $SEQ_OUT;
-		
-		push @current_batch, $safe_id;  # Store safe_id in batch
+
+		push @current_batch, $safe_id;
 		if (scalar(@current_batch) >= $batch_size) {
 			push @seq_batches, [@current_batch];
 			@current_batch = ();
 		}
 	}
-	push @seq_batches, [@current_batch] if @current_batch; # Add remaining sequences
-	
+	push @seq_batches, [@current_batch] if (@current_batch);
+
 	# also convert to bam to save on space
 	$datestring = localtime();
-	print "[$datestring] executing $opts{mode} mapping with $opts{aligner} for ".scalar(%{$ome2forward})." samples..\n";
+	print "[$datestring] executing $opts{mode} mapping with $opts{aligner} for ".scalar(keys %{$ome2forward})." samples..\n";
 
 	foreach my $genomeID (nsort keys %{$ome2forward}) {
 		$datestring = localtime();
 		my $outputFilePrefix = "$opts{outdir}/$opts{prefix}.$genomeID";
-		
+
 		if (! -f "$outputFilePrefix.cov") {
 			if (! -f "$ome2forward->{$genomeID}") {
 				print "[$datestring] warning: can't find read file $ome2forward->{$genomeID}, skipping read mapping and coverage calculations for $genomeID\n";
@@ -187,109 +189,74 @@ strobealign            $opts{strobeopts} -t $opts{threads}\n\n";
 				next;
 			}
 
-			# Initialize coverage output file
-			my ($OUT) = Open_FH("$outputFilePrefix.cov");
-			print $OUT "#sampleID\telementID\telementLength\tfracCov\tavgDepth\n";
-			
-			# Process sequences in batches
+			my @covLines;
 			foreach my $batch (@seq_batches) {
-				my @pids;
-				
-				# Fork processes for each sequence in the batch
-				foreach my $seqID (@$batch) {
+
+				# fork one process per element in this batch
+				my %pid2safe;
+				foreach my $safe_id (@{$batch}) {
 					my $pid = fork();
-					
-					if (!defined $pid) {
-						die "Could not fork: $!";
-					} elsif ($pid == 0) { # Child process
-						my $seq_file = "$temp_dir/$seqID.fa";
-						my $seq_output = "$outputFilePrefix.$seqID";
-						
-						# Run alignment
-						if ($opts{'aligner'} eq 'minimap2') {
-							if ($opts{'mode'} eq 'single') {
-								system("minimap2 -t $threads_per_process $opts{minimapopts} $seq_file $ome2forward->{$genomeID} 1>$seq_output.sam 2>/dev/null") == 0
-									or exit 1;
-							} elsif ($opts{'mode'} eq 'paired') {
-								system("minimap2 -t $threads_per_process $opts{minimapopts} $seq_file $ome2forward->{$genomeID} $ome2reverse->{$genomeID} 1>$seq_output.sam 2>/dev/null") == 0
-									or exit 1;
-							}
-						} elsif ($opts{'aligner'} eq 'strobealign') {
-							if ($opts{'mode'} eq 'single') {
-								system("strobealign --no-progress -t $threads_per_process $opts{strobeopts} $seq_file $ome2forward->{$genomeID} 1>$seq_output.sam 2>/dev/null") == 0
-									or exit 1;
-							} elsif ($opts{'mode'} eq 'paired') {
-								system("strobealign --no-progress -t $threads_per_process $opts{strobeopts} $seq_file $ome2forward->{$genomeID} $ome2reverse->{$genomeID} 1>$seq_output.sam 2>/dev/null") == 0
-									or exit 1;
-							}
-						}
-						
-						# Process SAM file
-						if ($opts{'filter'}) {
-							# Convert SAM to BAM with filtering
-							system("samtools view -@ $threads_per_process -S -b -q $opts{mapq} $opts{filter_flags} $seq_output.sam 1>$seq_output.temp.bam 2>/dev/null") == 0
-								or exit 1;
-						} else {
-							# Convert SAM to BAM without filtering
-							system("samtools view -@ $threads_per_process -S -b $seq_output.sam 1>$seq_output.temp.bam 2>/dev/null") == 0
-								or exit 1;
-						}
-						
-						system("samtools sort -@ $threads_per_process $seq_output.temp.bam 1>$seq_output.bam 2>/dev/null") == 0
-							or exit 1;
-						system("bedtools genomecov -ibam $seq_output.bam -d 1>$seq_output.temp.cov 2>/dev/null") == 0
-							or exit 1;
-						
-						exit 0; # Child process exits
-					} else { # Parent process
-						push @pids, $pid;
+					if (not defined $pid) {
+						die "\n\n[$datestring] error: could not fork a mapping process for $genomeID, exiting..\n$!\n";
+					} elsif ($pid == 0) {
+						# child: POSIX::_exit skips the parent's END blocks and buffered output
+						POSIX::_exit(Map_one_element($genomeID, $safe_id, "$temp_dir/$safe_id.fa", "$outputFilePrefix.$safe_id", $threads_per_process, $ome2forward, $ome2reverse, \%opts));
 					}
+					$pid2safe{$pid} = $safe_id;
 				}
-				
-				# Wait for all processes in this batch to complete
-				foreach my $pid (@pids) {
+
+				# wait for every process in this batch, then stop if any failed
+				my @failed;
+				foreach my $pid (keys %pid2safe) {
 					waitpid($pid, 0);
-					die "A child process failed" if $? != 0;
+					push @failed, $safe2seq{$pid2safe{$pid}} if ($? != 0);
 				}
-				
-				# Process results for this batch
-				foreach my $safe_id (@$batch) {
-					my $seqID = $safe_names{$safe_id};  # Get original seqID
+				if (@failed) {
+					$datestring = localtime();
+					die "\n\n[$datestring] error: read mapping or coverage calculation failed for $genomeID against element(s): ".join(", ", nsort @failed).", exiting..\n";
+				}
+
+				# summarize % coverage and avg depth per element
+				foreach my $safe_id (@{$batch}) {
+					my $seqID = $safe2seq{$safe_id};
 					my $seq_output = "$outputFilePrefix.$safe_id";
-					
-					# Process coverage data
 					my ($total_depth, $covered_positions) = (0, 0);
-					open(my $COVIN, '<', "$seq_output.temp.cov") or die "Could not open $seq_output.temp.cov: $!";
+					open(my $COVIN, '<', "$seq_output.temp.cov") or die "\n\n[$datestring] error: could not open $seq_output.temp.cov for reading, exiting..\n$!\n";
 					while (my $line = <$COVIN>) {
 						chomp $line;
 						my ($seq, $pos, $depth) = split/\t/, $line;
 						if ($depth >= $opts{'mindepth'}) {
-							$total_depth += $depth;
+							$total_depth += $depth; # only sum depth at sites >= mindepth
 							$covered_positions++;
 						}
 					}
 					close $COVIN;
 
-					# Calculate and write coverage statistics
 					my $elementLength = length($elementLib->{$seqID});
 					my $perCov = sprintf("%.3f", $covered_positions / $elementLength);
 					my $avgDepth = sprintf("%.3f", $total_depth / $elementLength);
-					print $OUT "$genomeID\t$seqID\t$elementLength\t$perCov\t$avgDepth\n";
+					push @covLines, "$genomeID\t$seqID\t$elementLength\t$perCov\t$avgDepth\n";
 
-					# Clean up intermediate files
-					unlink("$seq_output.sam", "$seq_output.temp.bam", "$seq_output.temp.cov");
+					unlink("$seq_output.temp.cov");
 					unlink("$seq_output.bam") if (defined $opts{'clean'});
 				}
 			}
+
+			# write to a temporary file and rename it when done, so that a run that is
+			# interrupted never leaves a partial .cov file that a rerun would skip
+			my ($OUT) = Open_FH("$outputFilePrefix.cov.tmp");
+			print $OUT "#sampleID\telementID\telementLength\tfracCov\tavgDepth\n";
+			print $OUT @covLines;
 			close $OUT;
-			
+			rename("$outputFilePrefix.cov.tmp", "$outputFilePrefix.cov") or die "\n\n[$datestring] error: could not rename $outputFilePrefix.cov.tmp to $outputFilePrefix.cov, exiting..\n$!\n";
+
 		} else {
 			my $datestring = localtime();
 			print "[$datestring] $outputFilePrefix.cov already exists, skipping read mapping and coverage calculations for $genomeID\n";
 		}
 	}
-	
-	# Clean up temporary directory
+
+	# clean up temporary directory
 	system("rm -rf $temp_dir");
 
 	$datestring = localtime();
@@ -316,7 +283,7 @@ sub Opts_check {
 		usage("\nError: unrecognized option for --mode, must be either 'paired' or 'single'\n");
 	} 
 	if (not defined $opts->{'aligner'}) {
-		usage("\nError: you must specify an option for --aligner, either 'minimap2' or 'strobealign'\n");
+		$opts->{'aligner'} = 'strobealign';
 	} elsif ($opts->{'aligner'} !~ m/^minimap2$|^strobealign$/) {
 		usage("\nError: unrecognized option for --aligner, must be either 'minimap2' or 'strobealign'\n");
 	} 
@@ -333,19 +300,67 @@ sub Opts_check {
 		$opts->{'threads'} = 1;
 	}
 	
+	if (not defined $opts->{'batch_size'}) {
+		$opts->{'batch_size'} = 10;
+	} elsif ($opts->{'batch_size'} < 1) {
+		usage("\nError: --batch_size must be at least 1\n");
+	}
 	if (not defined $opts->{'mapq'}) {
 		$opts->{'mapq'} = 10;
 	}
 	if (not defined $opts->{'flags'}) {
 		$opts->{'flags'} = 'F4,F256';
 	}
-	
-	# Convert flags string to samtools format
-	my $filter_flags = join(' ', map { "-$_" } split(',', $opts->{'flags'}));
-	$opts->{'filter_flags'} = $filter_flags;
-	
-	# Warn if total threads is less than batch size
-	if ($opts->{'threads'} < $opts->{'batch_size'}) {
-		print "Warning: Number of threads ($opts->{'threads'}) is less than batch size ($opts->{'batch_size'}). Each process will use 1 thread.\n";
+
+	# combine --flags into one samtools -F (exclude) and one -f (require) value, since
+	# samtools does not reliably combine repeated -F or -f options
+	my ($excludeFlags, $requireFlags) = (0, 0);
+	foreach my $flag (split/,/, $opts->{'flags'}) {
+		if ($flag =~ m/^F(\d+)$/) {
+			$excludeFlags |= $1;
+		} elsif ($flag =~ m/^f(\d+)$/) {
+			$requireFlags |= $1;
+		} else {
+			usage("\nError: could not parse '$flag' in --flags, each flag must be F<INT> (exclude) or f<INT> (require), e.g. 'F4,F256'\n");
+		}
 	}
+	my @filterFlags;
+	push @filterFlags, "-F $excludeFlags" if ($excludeFlags > 0);
+	push @filterFlags, "-f $requireFlags" if ($requireFlags > 0);
+	$opts->{'filter_flags'} = join(" ", @filterFlags);
+}
+
+# map reads to one element, then make a sorted bam and per-position coverage.
+# Runs in a forked child process; returns 0 on success, 1 on failure.
+sub Map_one_element {
+	my ($genomeID, $safe_id, $seq_file, $seq_output, $threads, $ome2forward, $ome2reverse, $opts) = @_;
+	my $reads = $ome2forward->{$genomeID};
+	$reads .= " $ome2reverse->{$genomeID}" if ($opts->{'mode'} eq 'paired');
+
+	my $alignCommand;
+	if ($opts->{'aligner'} eq 'minimap2') {
+		$alignCommand = "minimap2 -t $threads $opts->{minimapopts} $seq_file $reads";
+	} elsif ($opts->{'aligner'} eq 'strobealign') {
+		$alignCommand = "strobealign --no-progress -t $threads $opts->{strobeopts} $seq_file $reads";
+	}
+
+	# keep only reads passing --mapq and --flags, if --filter
+	my $filterArgs = (defined $opts->{'filter'} && $opts->{'filter'}) ? "-q $opts->{mapq} $opts->{filter_flags}" : "";
+
+	my @steps = (
+		["$opts->{aligner}", "$alignCommand 1>$seq_output.sam 2>/dev/null"],
+		["samtools view", "samtools view -@ $threads -S -b $filterArgs $seq_output.sam 1>$seq_output.temp.bam 2>/dev/null"],
+		["samtools sort", "samtools sort -@ $threads $seq_output.temp.bam 1>$seq_output.bam 2>/dev/null"],
+		["bedtools genomecov", "bedtools genomecov -ibam $seq_output.bam -d 1>$seq_output.temp.cov 2>/dev/null"],
+	);
+	foreach my $step (@steps) {
+		my ($name, $command) = @{$step};
+		if (system($command) != 0) {
+			my $datestring = localtime();
+			print STDERR "[$datestring] error: $name failed for $genomeID against $seq_file\n";
+			return 1;
+		}
+	}
+	unlink("$seq_output.sam", "$seq_output.temp.bam");
+	return 0;
 }
