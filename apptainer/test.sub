@@ -1,18 +1,30 @@
 # Apptainer test file for HTCondor
+# Runs examples/run_tutorial.sh (the same tutorial run with output checks that CI uses)
+# inside the published starfish image. Submit from this apptainer/ directory:
+#   condor_submit test.sub
+# The job exits non-zero if any tutorial step or output check fails; see test.out and test.err.
 
-# Download latest image before executing script
-# apptainer pull starfish.sif oras://ghcr.io/egluckthaler/starfish:latest
-
-container_image = starfish.sif
+# use the image published by the apptainer_build workflow
+container_image = oras://ghcr.io/egluckthaler/starfish:latest
 universe = container
-log = test.log
 
-# Job must be submitted from directory containing the input files
+# run the tutorial script with the container's bash
+executable = /bin/bash
+transfer_executable = false
+arguments = examples/run_tutorial.sh -T 4 --skip-viz -o tutorial_test
+
+# Job must be submitted from this directory; the example data is copied in as examples/
 transfer_input_files = ../examples
+transfer_output_files = tutorial_test/logs
+
+log = test.log
+output = test.out
+error = test.err
 
 requirements = (OpSysMajorVer =?= 8)
-request_cpus = 1
-request_memory = 4GB
-request_disk = 4GB
+request_cpus = 4
+request_memory = 8GB
+# includes the starfish image, which is copied into the job's scratch space
+request_disk = 12GB
 
 queue
