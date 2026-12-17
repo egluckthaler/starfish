@@ -1,6 +1,6 @@
 package:
   name: starfish
-  version: "1.1.0"  # Change this to your desired version
+  version: "1.2.0"  # Change this to your desired version
 
 source:
   path: .  # build from the checked-out commit, not a fresh clone of main
@@ -32,6 +32,7 @@ requirements:
     - mafft
     - mmseqs2=14.7e284
     - samtools=1.6
+    - strobealign=0.13.*  # default aligner for starfish coverage
     - eggnog-mapper=2.1.12
 
 test:

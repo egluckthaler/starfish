@@ -7,13 +7,16 @@ use FileHandle;
 use Cwd 'abs_path';
 $|=1;
 
+# Change software version here (also update version in meta.yaml)
+my $VERSION = "1.2.0";
+
 sub usage {
 	my $message = shift;
 	my ($starfishEXE, $starfishDIR) = fileparse($0);
 	$starfishDIR = abs_path("$starfishDIR..");
 
 	my $usage = qq/
-starfish v1.0.0: a workflow for large mobile element discovery
+starfish v$VERSION: a workflow for large mobile element discovery
 https:\/\/github.com\/egluckthaler\/starfish
 
 usage: starfish <command> [args]
@@ -25,7 +28,6 @@ Gene finder module:
 
 Element finder module:
    insert             predict element boundaries and insertion sites. 
-   flank              annotate flanking repeats at element boundaries.
    summarize          pick element boundaries, identify overlaps, and name sites.
 
 Region finder module:
@@ -65,9 +67,6 @@ $starfishDIR\/db contains fastas and hmms of genes of interest, including YRs
 	die($message);
 }
 
-# Change software version here
-my $VERSION = "1.1.0";
-
 main: {
 
 	# parse and check options
@@ -84,9 +83,11 @@ main: {
 	if ($COMMAND eq 'version') {
 		print "[$datestring] starfish version $VERSION\n";
 	} elsif ($COMMAND eq 'flank') {
-		usage("\n[$datestring] error: the \'flank\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/flank");
-		print "[$datestring] executing command: starfish flank $ARGS\n";
-		exit run_command("perl -I $starfishLIB $starfishDIR/main/flank $ARGS");
+		# flank was retired in v1.2.0 (see https://github.com/egluckthaler/starfish/issues/35)
+		# main/flank is kept in the repository in case it is improved and brought back
+		print STDERR "[$datestring] error: starfish flank was retired in v1.2.0 because its boundary calls were unreliable.\n";
+		print STDERR "Skip it and pass the .insert.bed file from starfish insert straight to starfish summarize.\n";
+		exit 1;
 	} elsif ($COMMAND eq 'extend') {
 		usage("\n[$datestring] error: the \'extend\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/extend");
 		print "[$datestring] executing command: starfish extend $ARGS\n";

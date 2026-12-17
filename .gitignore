@@ -1,0 +1,7 @@
+# macOS Finder metadata
+.DS_Store
+
+# HTCondor job logs
+apptainer/*.log
+apptainer/*.err
+apptainer/*.out
