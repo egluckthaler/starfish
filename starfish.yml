@@ -19,4 +19,5 @@ dependencies:
   - mafft
   - mmseqs2=14.7e284
   - samtools=1.6
+  - strobealign=0.13.*  # default aligner for starfish coverage
   - eggnog-mapper=2.1.12
