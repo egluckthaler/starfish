@@ -437,7 +437,7 @@ sub Insert_alignment_check {
 	my ($pass, %checkpointComparisons);	
 	my $alignment_check_search_checkpointFile = "$OUTDIR/checkpoints/$PREFIX.insert.alignment_check_search.checkpoint";
 	if (-f $alignment_check_search_checkpointFile) {
-		$pass = retrieve($alignment_check_search_checkpointFile);
+		$pass = Load_checkpoint($alignment_check_search_checkpointFile);
 		
 		# load up all capID - empty contigID comparisons that have already been examined, to avoid re-computing them
 		my %emptyGenomes;
@@ -454,6 +454,10 @@ sub Insert_alignment_check {
 	}
 	
 	# structured: @{$refinedBoundaries->{$capID}->{$emptyContigID}}, $closestElementBegin, $closestElementEnd, $elementStrand, $closestEmptyBegin, $closestEmptyEnd, $emptyStrand;
+	my $totalCaptains = scalar(keys %{$refinedBoundaries});
+	my $doneCaptains = 0;
+	my $progressDate = localtime();
+	print "[$progressDate] insert alignment check: $totalCaptains captains to process (".scalar(keys %checkpointComparisons)." with searches already in checkpoint)\n";
 	foreach my $capID (keys %{$refinedBoundaries}) {
 		my ($capGenome) = split/$SEP/, $capID;
 		
@@ -548,11 +552,13 @@ sub Insert_alignment_check {
 			}
 		}
 		# update checkpoint file after every captain search
-		store($pass, $alignment_check_search_checkpointFile) if (scalar(keys %{$pass}) > 0);			
+		Save_checkpoint($pass, $alignment_check_search_checkpointFile) if (scalar(keys %{$pass}) > 0);			
+		$doneCaptains++;
+		Print_progress("insert alignment check", $doneCaptains, $totalCaptains);
 	}
 	
 	# update checkpoint file one final time
-	store($pass, $alignment_check_search_checkpointFile) if (scalar(keys %{$pass}) > 0);
+	Save_checkpoint($pass, $alignment_check_search_checkpointFile) if (scalar(keys %{$pass}) > 0);
 
 	# make sure no empty searches are returned 
 	my %pass;
@@ -648,7 +654,7 @@ sub Refine_element_boundaries {
 	my ($refinedBoundaries, %checkpointComparisons);	
 	my $refined_boundary_search_checkpointFile = "$OUTDIR/checkpoints/$PREFIX.insert.refined_boundary_search.checkpoint";
 	if (-f $refined_boundary_search_checkpointFile) {
-		$refinedBoundaries = retrieve($refined_boundary_search_checkpointFile);
+		$refinedBoundaries = Load_checkpoint($refined_boundary_search_checkpointFile);
 		
 		# load up all capID - empty contigID comparisons that have already been examined, to avoid re-computing them
 		my %emptyGenomes;
@@ -689,6 +695,10 @@ sub Refine_element_boundaries {
 	my $datestring = localtime();					
 	if ($failcheck != 0) { die "\n\n[$datestring] error: could not execute makeblastdb on commandline, exiting..\n$!\n";}
 
+	my $totalCaptains = scalar(keys %{$candidateBoundaries});
+	my $doneCaptains = 0;
+	my $progressDate = localtime();
+	print "[$progressDate] boundary refinement: $totalCaptains captains to process (".scalar(keys %checkpointComparisons)." with searches already in checkpoint)\n";
 	foreach my $capID (keys %{$candidateBoundaries}) {
 		my ($capGenome) = split/$SEP/, $capID;
 		foreach my $starshipID (keys %{$candidateBoundaries->{$capID}}) {
@@ -788,17 +798,24 @@ sub Refine_element_boundaries {
 					}
 				}
 
+				# mark any empty contigs that were searched but not returned by Parse_closest_HSPs (e.g. when blastn returned no hits) as complete, for checkpointing purposes
+				foreach my $emptyContigID (keys %boundaryCoordinates) {
+					push @{$refinedBoundaries->{$capID}->{$emptyContigID}}, 'NA', 'NA', 'NA', 'NA', 'NA', 'NA' if (not exists $refinedBoundaries->{$capID}->{$emptyContigID});
+				}
+
 				# clean up 
 				system("rm $idFile* $elementFile");
 				
 			}
 		}
 		# update checkpoint file after every captain search
-		store($refinedBoundaries, $refined_boundary_search_checkpointFile) if (scalar(keys %{$refinedBoundaries}) > 0);			
+		Save_checkpoint($refinedBoundaries, $refined_boundary_search_checkpointFile) if (scalar(keys %{$refinedBoundaries}) > 0);			
+		$doneCaptains++;
+		Print_progress("boundary refinement", $doneCaptains, $totalCaptains);
 	}
 
 	# update checkpoint file one last time
-	store($refinedBoundaries, $refined_boundary_search_checkpointFile) if (scalar(keys %{$refinedBoundaries}) > 0);			
+	Save_checkpoint($refinedBoundaries, $refined_boundary_search_checkpointFile) if (scalar(keys %{$refinedBoundaries}) > 0);			
 
 	# clean up 
 	system("rm $dbPath*") if (-f $dbFasta);
@@ -979,7 +996,7 @@ sub Filter_empty_boundaries {
 	my ($candidates, %checkpointComparisons);	
 	my $empty_boundary_filter_checkpointFile = "$OUTDIR/checkpoints/$PREFIX.insert.empty_boundary_filter.checkpoint";
 	if (-f $empty_boundary_filter_checkpointFile) {
-		$candidates = retrieve($empty_boundary_filter_checkpointFile);
+		$candidates = Load_checkpoint($empty_boundary_filter_checkpointFile);
 		
 		# load up all cap genome- empty genome comparisons that have already been examined, to avoid re-computing them
 		my %emptyGenomes;
@@ -1002,6 +1019,10 @@ sub Filter_empty_boundaries {
 	my $upFile = "$OUTDIR/upstream.$PREFIX.fa";
 	my $downFile = "$OUTDIR/downstream.$PREFIX.fa";
 		
+	my $totalCaptains = scalar(keys %{$emptyUpstreamHits});
+	my $doneCaptains = 0;
+	my $progressDate = localtime();
+	print "[$progressDate] flank filtering: $totalCaptains captains to process (".scalar(keys %checkpointComparisons)." with searches already in checkpoint)\n";
 	foreach my $capID (keys %{$emptyUpstreamHits}) {
 		my ($capGenome) = split/$SEP/, $capID;
 		foreach my $starshipID (keys %{$emptyUpstreamHits->{$capID}}) {
@@ -1097,14 +1118,16 @@ sub Filter_empty_boundaries {
 		}
 		
 		# update checkpoint file after every captain search
-		store($candidates, $empty_boundary_filter_checkpointFile) if (scalar(keys %{$candidates}) > 0);			
+		Save_checkpoint($candidates, $empty_boundary_filter_checkpointFile) if (scalar(keys %{$candidates}) > 0);			
+		$doneCaptains++;
+		Print_progress("flank filtering", $doneCaptains, $totalCaptains);
 	}
 
 	# clean up
 	system("rm $upFile $downFile") if (-f $upFile);
 
 	# update checkpoint file one last time
-	store($candidates, $empty_boundary_filter_checkpointFile) if (scalar(keys %{$candidates}) > 0);			
+	Save_checkpoint($candidates, $empty_boundary_filter_checkpointFile) if (scalar(keys %{$candidates}) > 0);			
 
 	return($candidates);	
 }
@@ -1182,7 +1205,7 @@ sub Empty_downstream_search {
 	my ($elementDownstreamHits, %checkpointComparisons);	
 	my $element_downstream_search_checkpointFile = "$OUTDIR/checkpoints/$PREFIX.insert.empty_downstream_search.checkpoint";
 	if (-f $element_downstream_search_checkpointFile) {
-		$elementDownstreamHits = retrieve($element_downstream_search_checkpointFile);
+		$elementDownstreamHits = Load_checkpoint($element_downstream_search_checkpointFile);
 		
 		# load up all capID - empty contigID comparisons that have already been examined, to avoid re-computing them
 		my %emptyGenomes;
@@ -1225,6 +1248,10 @@ sub Empty_downstream_search {
 	my $datestring = localtime();					
 	if ($failcheck != 0) { die "\n\n[$datestring] error: could not execute makeblastdb on commandline, exiting..\n$!\n";}
 
+	my $totalCaptains = scalar(keys %{$emptyDownstreams});
+	my $doneCaptains = 0;
+	my $progressDate = localtime();
+	print "[$progressDate] downstream search: $totalCaptains captains to process (".scalar(keys %checkpointComparisons)." with searches already in checkpoint)\n";
 	foreach my $capID (keys %{$emptyDownstreams}) {
 		my ($capGenome) = split/$SEP/, $capID;
 		foreach my $starshipID (keys %{$emptyDownstreams->{$capID}}) {
@@ -1302,11 +1329,13 @@ sub Empty_downstream_search {
 			}
 		}
 		# update checkpoint file after every captain search
-		store($elementDownstreamHits, $element_downstream_search_checkpointFile) if (scalar(keys %{$elementDownstreamHits}) > 0);			
+		Save_checkpoint($elementDownstreamHits, $element_downstream_search_checkpointFile) if (scalar(keys %{$elementDownstreamHits}) > 0);			
+		$doneCaptains++;
+		Print_progress("downstream search", $doneCaptains, $totalCaptains);
 	}
 	
 	# update checkpoint file one last time
-	store($elementDownstreamHits, $element_downstream_search_checkpointFile) if (scalar(keys %{$elementDownstreamHits}) > 0);			
+	Save_checkpoint($elementDownstreamHits, $element_downstream_search_checkpointFile) if (scalar(keys %{$elementDownstreamHits}) > 0);			
 
 	# make sure no empty searches are returned 
 	my %elementDownstreamHits;
@@ -1384,7 +1413,7 @@ sub Element_upstream_search {
 	my ($emptyUpstreamHits, %checkpointComparisons);	
 	my $element_upstream_search_checkpointFile = "$OUTDIR/checkpoints/$PREFIX.insert.element_upstream_search.checkpoint";
 	if (-f $element_upstream_search_checkpointFile) {
-		$emptyUpstreamHits = retrieve($element_upstream_search_checkpointFile);
+		$emptyUpstreamHits = Load_checkpoint($element_upstream_search_checkpointFile);
 		
 		# load up all cap genome- empty genome comparisons that have already been examined, to avoid re-computing them
 		my %emptyGenomes;
@@ -1427,6 +1456,10 @@ sub Element_upstream_search {
 		}
 	}
 
+	my $totalCaptains = scalar(keys %{$elementUpstreams});
+	my $doneCaptains = 0;
+	my $progressDate = localtime();
+	print "[$progressDate] upstream search: $totalCaptains captains to process (".scalar(keys %checkpointComparisons)." with searches already in checkpoint)\n";
 	foreach my $capID (keys %{$elementUpstreams}) {
 		
 		my ($capGenome) = split/$SEP/, $capID;
@@ -1556,20 +1589,22 @@ sub Element_upstream_search {
 					my ($longestHSPs) = Parse_longest_HSP_per_genome($blastString, $SEP, $capStrand, \%forbiddenCoords, $minHSPlength);
 				
 					# update emptyUpstreamHits hash with all the HSP searches from this captain against these empty genomes
-					if (scalar keys %{$longestHSPs} > 0) {
-						foreach my $emptyContigID (keys %{$longestHSPs}) {
-							my ($sstart, $ssend, $sstrand) = @{$longestHSPs->{$emptyContigID}};
-							push @{$emptyUpstreamHits->{$capID}->{$starshipID}->{$capContigID}->{$emptyContigID}}, $sstart, $ssend, $sstrand, "emptyUP", '.';
-						}
-					} else {
+					my %genomesWithHits;
+					foreach my $emptyContigID (keys %{$longestHSPs}) {
+						my ($sstart, $ssend, $sstrand) = @{$longestHSPs->{$emptyContigID}};
+						push @{$emptyUpstreamHits->{$capID}->{$starshipID}->{$capContigID}->{$emptyContigID}}, $sstart, $ssend, $sstrand, "emptyUP", '.';
+						my ($emptyGenome) = split/$SEP/, $emptyContigID;
+						$genomesWithHits{$emptyGenome} = 1;
+					}
 
-						# mark this search as complete for all empty genomes that were examined, even if no HSPs were found for this captain
-						# notice emptyGenome is being used as a key instead of emptyContigID. This is so that the emptyGenomes are stored in the checkpoints file
-					
-						foreach my $emptyGenome (keys %emptyGenomesToSearch) {
-							push @{$emptyUpstreamHits->{$capID}->{$starshipID}->{$capContigID}->{$emptyGenome}}, 'NA', 'NA', 'NA', 'NA', 'NA';
-						}
-					} 
+					# mark this search as complete for all empty genomes that were examined but had no HSPs, whether or not other genomes had HSPs
+					# otherwise, these genomes would be searched again when resuming from the checkpoint file
+					# notice emptyGenome is being used as a key instead of emptyContigID. This is so that the emptyGenomes are stored in the checkpoints file
+					# these 'NA' entries are removed before results are returned
+					foreach my $emptyGenome (keys %emptyGenomesToSearch) {
+						next if (exists $genomesWithHits{$emptyGenome});
+						push @{$emptyUpstreamHits->{$capID}->{$starshipID}->{$capContigID}->{$emptyGenome}}, 'NA', 'NA', 'NA', 'NA', 'NA' if (not exists $emptyUpstreamHits->{$capID}->{$starshipID}->{$capContigID}->{$emptyGenome});
+					}
 					# clean up 
 					system("rm $elementFile");
 					system("rm $partialIdFile*") if (-f $partialIdFile);
@@ -1579,11 +1614,13 @@ sub Element_upstream_search {
 		}
 
 		# update checkpoint file after every captain search
-		store($emptyUpstreamHits, $element_upstream_search_checkpointFile) if (scalar(keys %{$emptyUpstreamHits}) > 0);
+		Save_checkpoint($emptyUpstreamHits, $element_upstream_search_checkpointFile) if (scalar(keys %{$emptyUpstreamHits}) > 0);
+		$doneCaptains++;
+		Print_progress("upstream search", $doneCaptains, $totalCaptains);
 	}
 	
 	# update checkpoint file one final time
-	store($emptyUpstreamHits, $element_upstream_search_checkpointFile) if (scalar(keys %{$emptyUpstreamHits}) > 0);
+	Save_checkpoint($emptyUpstreamHits, $element_upstream_search_checkpointFile) if (scalar(keys %{$emptyUpstreamHits}) > 0);
 
 	# clean up 
 	system("rm $completeIdFile*");
@@ -1823,6 +1860,47 @@ sub Parse_longest_HSP {
 		$sstrand = $reverseStrand;
 	}
 	return($sseqid, $sstart, $send, $sstrand);
+}
+
+sub Save_checkpoint {
+	my ($data, $checkpointFile) = @_;
+	
+	# write to a temporary file first, then rename it over the checkpoint file
+	# rename is atomic on the same filesystem, so if the run is killed mid-write (e.g. walltime or memory limits)
+	# the checkpoint on disk is always either the previous complete version or the new complete version, never a truncated file
+	my $tmpFile = "$checkpointFile.tmp";
+	my $storeCheck = eval { store($data, $tmpFile) };
+	my $datestring = localtime();
+	if ((not $storeCheck) || ($@)) {
+		unlink($tmpFile) if (-f $tmpFile);
+		die "\n\n[$datestring] error: could not write checkpoint file $tmpFile, exiting..\n$@\n";
+	}
+	rename($tmpFile, $checkpointFile) or die "\n\n[$datestring] error: could not move $tmpFile to $checkpointFile, exiting..\n$!\n";
+}
+
+sub Load_checkpoint {
+	my ($checkpointFile) = @_;
+	
+	# retrieve() returns undef without raising an error on some truncated files, which used to be read as '0 previous searches'
+	# and caused the run to silently start over and overwrite the old checkpoint. Exit with an error instead.
+	my $data = eval { retrieve($checkpointFile) };
+	my $error = $@;
+	if ((not defined $data) || (ref($data) ne 'HASH')) {
+		my $datestring = localtime();
+		$error = "retrieve() did not return any data" if (not $error);
+		die "\n\n[$datestring] error: checkpoint file $checkpointFile could not be read and is likely incomplete or corrupted ($error).\nTo restart this step of the analysis from scratch, delete $checkpointFile and run starfish insert again. Exiting..\n";
+	}
+	return($data);
+}
+
+sub Print_progress {
+	my ($stage, $done, $total) = @_;
+	
+	# print a progress line every 100 captains, and when the last captain is done
+	if (($done % 100 == 0) || ($done == $total)) {
+		my $datestring = localtime();
+		print "[$datestring] $stage: $done / $total captains done\n";
+	}
 }
 
 sub Parse_scaffolding_info {
