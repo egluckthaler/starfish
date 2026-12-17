@@ -56,6 +56,8 @@ EXPECT_ANNOTATE="found 1 new tyr genes and 9 tyr genes that overlap with 11 exis
 EXPECT_SKETCH="found 10 neighborhoods containing input query genes"
 EXPECT_INSERT="found element boundaries and insertion sites for 7 tyr captains out of 10 input captains"
 EXPECT_INSERT_ROUND2="found 0 tyr captains with candidate insertion site boundaries"
+EXPECT_COVERAGE_ELEMENTS=2                        # elements in each coverage test
+EXPECT_COVERAGE_MIN=0.95                          # minimum fracCov for each element
 EXPECT_FLANK="starfish flank was retired in v1.2.0"
 EXPECT_DEREPLICATE="found 5 regions with at least 1 cross-referenced element-insertion site pair"
 EXPECT_ELEMENTS=7
@@ -92,6 +94,9 @@ main(){
         check_bin makeblastdb
         check_bin hmmsearch
         check_bin mmseqs
+        check_bin strobealign
+        check_bin samtools
+        check_bin bedtools
         STARFISHDIR=$(dirname -- "$(command -v -- starfish)")/../
         echo "[$(date)] using starfish in $STARFISHDIR"
 
@@ -99,6 +104,7 @@ main(){
         gene_finder
         element_finder
         region_finder
+        coverage_test
     else
         [[ -d "$OUTDIR" ]] || die "$OUTDIR does not exist, nothing to check"
         cd "$OUTDIR"
@@ -250,6 +256,50 @@ region_finder(){
     fi
 }
 
+## Coverage (not part of the wiki tutorial)
+# Simulates error-free reads from 2 of the predicted elements and maps them back with
+# starfish coverage. One element is renamed so its fasta header contains a space,
+# which used to give 0 coverage (https://github.com/egluckthaler/starfish/issues/28).
+coverage_test(){
+    section "Coverage"
+    mkdir coverage
+
+    # the first 2 elements; the second gets a header with a space in it
+    perl -ne 'if (/^>/) { $n++; last if ($n > 2); s/^>(\S+)/>$1 with a space/ if ($n == 2); } print;' elementFinder/macpha6.elements.fna > coverage/elements.fna
+
+    # tile 150 bp reads every 20 bp along both strands (single), and 400 bp
+    # fragments every 20 bp as read pairs (paired), giving ~15x depth
+    perl -e '
+        my ($fa, $prefix) = @ARGV;
+        open(my $IN, "<", $fa) or die; my (%seq, $id);
+        while (<$IN>) { chomp; if (/^>(\S+)/) { $id = $1; } else { $seq{$id} .= $_; } }
+        open(my $S, ">", "$prefix.single.fq") or die;
+        open(my $R1, ">", "$prefix.R1.fq") or die; open(my $R2, ">", "$prefix.R2.fq") or die;
+        my $n = 0; my $q150 = "I" x 150;
+        foreach my $id (sort keys %seq) {
+            my $s = uc($seq{$id}); my $len = length($s);
+            for (my $i = 0; $i + 150 <= $len; $i += 20) {
+                $n++; my $r = substr($s, $i, 150);
+                print $S "\@r$n\n$r\n+\n$q150\n";
+                (my $rc = reverse($r)) =~ tr/ACGT/TGCA/;
+                print $S "\@r${n}rc\n$rc\n+\n$q150\n";
+            }
+            for (my $i = 0; $i + 400 <= $len; $i += 20) {
+                $n++; my $f = substr($s, $i, 150);
+                (my $b = reverse(substr($s, $i + 250, 150))) =~ tr/ACGT/TGCA/;
+                print $R1 "\@p$n/1\n$f\n+\n$q150\n"; print $R2 "\@p$n/2\n$b\n+\n$q150\n";
+            }
+        }' coverage/elements.fna coverage/sim
+
+    printf "simreads\t%s\n" "$PWD/coverage/sim.single.fq" > coverage/single.txt
+    printf "simreads\t%s\t%s\n" "$PWD/coverage/sim.R1.fq" "$PWD/coverage/sim.R2.fq" > coverage/paired.txt
+    mkdir coverage/single coverage/paired coverage/filtered
+    sf coverage_single coverage -m single -r coverage/single.txt -l coverage/elements.fna -x single -o coverage/single/ -T "$THREADS" -B 2 --clean
+    sf coverage_paired coverage -m paired -r coverage/paired.txt -l coverage/elements.fna -x paired -o coverage/paired/ -T "$THREADS" -B 2 --clean
+    sf coverage_filtered coverage -m paired -r coverage/paired.txt -l coverage/elements.fna -x filtered -o coverage/filtered/ -T "$THREADS" -B 2 --clean --filter
+    rm -f coverage/sim.*.fq
+}
+
 #### CHECKS ####
 
 FAILED=0
@@ -327,6 +377,20 @@ check_output(){
         echo "INFO  regions per navis-haplotype (no expected value set):"
         sed 's/^/        /' "$counts"
     fi
+
+    # coverage: every element, including the one with a space in its header,
+    # must be almost fully covered
+    local run cov
+    for run in single paired filtered; do
+        cov=coverage/$run/$run.simreads.cov
+        if [[ ! -s $cov ]]; then
+            fail "missing or empty file: $cov"
+        else
+            check_value "elements in $cov" "$EXPECT_COVERAGE_ELEMENTS" "$(grep -vc '^#' "$cov" || true)"
+            check_value "elements in $cov with fracCov >= $EXPECT_COVERAGE_MIN" "$EXPECT_COVERAGE_ELEMENTS" "$(awk -F'\t' -v m="$EXPECT_COVERAGE_MIN" '!/^#/ && $4 >= m' "$cov" | wc -l)"
+            check_value "element with a space in its header in $cov" 1 "$(grep -c ' with a space' "$cov" || true)"
+        fi
+    done
 
     # key output files
     check_file \
