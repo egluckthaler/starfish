@@ -93,6 +93,9 @@ main(){
         check_bin starfish
         check_bin makeblastdb
         check_bin hmmsearch
+        check_bin epa-ng
+        check_bin gappa
+        check_bin mafft
         check_bin mmseqs
         check_bin strobealign
         check_bin samtools
@@ -153,7 +156,7 @@ gene_finder(){
     mkdir geneFinder
 
     # de novo annotate tyrs with the provided YR HMM and amino acid queries
-    sf annotate annotate -T "$THREADS" -x macpha6_tyr -a ome2assembly.txt -g ome2gff.txt -p "$STARFISHDIR/db/YRsuperfams.p1-512.hmm" -P "$STARFISHDIR/db/YRsuperfamRefs.faa" -i tyr -o geneFinder/
+    sf annotate annotate -T "$THREADS" -x macpha6_tyr -a ome2assembly.txt -g ome2gff.txt -p "$STARFISHDIR/db/captainRefs/captains.hmm" -P "$STARFISHDIR/db/captainRefs/captainRefs.faa" -i tyr -o geneFinder/
 
     # consolidate the newly predicted gene coordinates with the existing gff3
     sf consolidate consolidate -o ./ -g macpha6.gff3 -G geneFinder/macpha6_tyr.filt_intersect.gff
@@ -198,13 +201,12 @@ element_finder(){
         else print $0 "\t169,169,169";
     }' elementFinder/macpha6.elements.bed > elementFinder/macpha6.elements.color.bed
 
-    # assign elements to families using the best hit to the YR reference HMM profiles
-    hmmsearch --noali --notextw -E 0.001 --max --cpu "$THREADS" --tblout elementFinder/macpha6_tyr_vs_YRsuperfams.out "$STARFISHDIR/db/YRsuperfams.p1-512.hmm" geneFinder/macpha6_tyr.filt_intersect.fas > logs/hmmsearch.log
-    perl -p -e 's/ +/\t/g' elementFinder/macpha6_tyr_vs_YRsuperfams.out | cut -f1,3,5 | grep -v '#' | sort -k3,3g | awk '!x[$1]++' > elementFinder/macpha6_tyr_vs_YRsuperfams_besthits.txt
+    # assign captains to families by placing them on the reference captain tree
+    sf family family -T "$THREADS" -q geneFinder/macpha6_tyr.filt_intersect.fas -x macpha6_tyr -o elementFinder/
 
     # replace captain IDs with starship IDs
     grep -P '\tcap\t' elementFinder/macpha6.elements.bed | cut -f4,7 > elementFinder/macpha6.cap2ship.txt
-    "$STARFISHDIR/aux/searchReplace.pl" --strict -i elementFinder/macpha6_tyr_vs_YRsuperfams_besthits.txt -r elementFinder/macpha6.cap2ship.txt > elementFinder/macpha6_elements_vs_YRsuperfams_besthits.txt
+    "$STARFISHDIR/aux/searchReplace.pl" --strict -i elementFinder/macpha6_tyr.family.txt -r elementFinder/macpha6.cap2ship.txt > elementFinder/macpha6_elements.family.txt
 
     # group starships into naves based on captain sequences
     mmseqs easy-cluster geneFinder/macpha6_tyr.filt_intersect.fas elementFinder/macpha6_tyr elementFinder/ --threads "$THREADS" --min-seq-id 0.5 -c 0.25 --alignment-mode 3 --cov-mode 0 --cluster-reassign > logs/mmseqs.log
@@ -222,7 +224,7 @@ element_finder(){
     # add family and navis-haplotype to the element metadata
     join -t$'\t' -1 1 -2 2 <(sort -t$'\t' -k1,1 elementFinder/macpha6.element.navis-hap.txt | grep -P '_e|_s') <(sort -t$'\t' -k2,2 elementFinder/macpha6.elements.feat) | awk -F'\t' '{print}' > elementFinder/macpha6.elements.temp.feat
     echo -e "#elementID\tfamilyID\tnavisHapID\tcontigID\tcaptainID\telementBegin\telementEnd\telementLength\tstrand\tboundaryType\temptySiteID\temptyContig\temptyBegin\temptyEnd\temptySeq\tupDR\tdownDR\tDRedit\tupTIR\tdownTIR\tTIRedit\tnestedInside\tcontainNested" > elementFinder/macpha6.elements.ann.feat
-    join -t$'\t' -1 1 -2 1 <(sort -t$'\t' -k1,1 elementFinder/macpha6_elements_vs_YRsuperfams_besthits.txt | grep -P '_e|_s' | cut -f1,2) <(sort -t$'\t' -k1,1 elementFinder/macpha6.elements.temp.feat) | awk -F'\t' '{print}' >> elementFinder/macpha6.elements.ann.feat
+    join -t$'\t' -1 1 -2 1 <(sort -t$'\t' -k1,1 elementFinder/macpha6_elements.family.txt | grep -P '_e|_s' | cut -f1,2) <(sort -t$'\t' -k1,1 elementFinder/macpha6.elements.temp.feat) | awk -F'\t' '{print}' >> elementFinder/macpha6.elements.ann.feat
 
     # visualize nucmer alignments of elements against their empty sites with circos
     if [[ $SKIPVIZ -eq 0 ]]; then
@@ -364,7 +366,7 @@ check_output(){
     local feat=elementFinder/macpha6.elements.ann.feat
     if [[ -s $feat ]]; then
         check_value "elements in $feat" "$EXPECT_ELEMENTS" "$(grep -vc '^#' "$feat" || true)"
-        check_value "elements per family" "$EXPECT_FAMILIES" "$(grep -v '^#' "$feat" | cut -f2 | sort | uniq -c | awk '{print $2":"$1}' | paste -sd' ')"
+        check_value "elements per family" "$EXPECT_FAMILIES" "$(grep -v '^#' "$feat" | cut -f2 | sort | uniq -c | sed -E 's/^ *([0-9]+) (.*)$/\2:\1/' | paste -sd' ')"
     else
         fail "missing or empty file: $feat"
     fi
