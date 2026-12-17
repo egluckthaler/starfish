@@ -8,7 +8,7 @@ universe = container
 log = test.log
 
 # Job must be submitted from directory containing the input files
-transfer_input_files = ../examples,../test.sh
+transfer_input_files = ../examples
 
 requirements = (OpSysMajorVer =?= 8)
 request_cpus = 1

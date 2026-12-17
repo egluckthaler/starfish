@@ -1,0 +1,357 @@
+#!/bin/bash
+
+# Runs every step of the starfish Step-by-step tutorial
+# (https://github.com/egluckthaler/starfish/wiki/Step-by-step-tutorial)
+# on the example data in this directory, then checks that the results match
+# the expected output. Exits non-zero if any step fails or any check fails.
+
+## subs
+usage(){
+cat <<EOF
+Usage:
+  run_tutorial.sh [options]
+
+Run the starfish step-by-step tutorial on the example data and check the output.
+starfish must be in your PATH (e.g. 'conda activate starfish').
+
+  -T, --threads INT   number of threads to use. Default: 2
+  -o, --outdir DIR    directory to run the tutorial in. Must not exist yet,
+                      unless --check-only is given. Default: test/
+      --skip-viz      skip the pair-viz and locus-viz visualization steps
+      --check-only    do not run anything; only check the output of an
+                      existing run in --outdir
+  -h, --help          print this message and exit
+EOF
+exit 0;
+}
+
+die(){
+    echo "[$(date)] error: $*" >&2
+    exit 1
+}
+
+check_bin(){
+    hash "$1" 2>/dev/null || die "$1 is required in PATH"
+}
+
+# run a starfish command, keeping a copy of its output in logs/<name>.log
+# so that printed results can be checked at the end
+sf(){
+    local name=$1
+    shift
+    echo "[$(date)] running: starfish $*"
+    starfish "$@" 2>&1 | tee "logs/$name.log"
+}
+
+section(){
+    echo
+    echo "[$(date)] ##### $* #####"
+}
+
+#### EXPECTED OUTPUT ####
+# Edit these values when a change to starfish is meant to change the results.
+# Printed lines are matched anywhere in the named log; counts must match exactly.
+
+EXPECT_ANNOTATE="found 1 new tyr genes and 9 tyr genes that overlap with 11 existing genes"
+EXPECT_SKETCH="found 10 neighborhoods containing input query genes"
+EXPECT_INSERT="found element boundaries and insertion sites for 7 tyr captains out of 10 input captains"
+EXPECT_INSERT_ROUND2="found 0 tyr captains with candidate insertion site boundaries"
+EXPECT_DEREPLICATE="found 5 regions with at least 1 cross-referenced element-insertion site pair"
+EXPECT_ELEMENTS=7
+EXPECT_FAMILIES="prometheusFam:1 voyagerFam:6"   # familyID:count, sorted by familyID
+EXPECT_NAVISHAP_REGIONS="5 navis0001-hap0001
+1 navis0003-hap0002"                              # 'count navisHapID' lines; empty = report only
+
+## parse options
+THREADS=2
+OUTDIR=test
+SKIPVIZ=0
+CHECKONLY=0
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -T|--threads) THREADS="$2"; shift 2 ;;
+        -o|--outdir) OUTDIR="$2"; shift 2 ;;
+        --skip-viz) SKIPVIZ=1; shift ;;
+        --check-only) CHECKONLY=1; shift ;;
+        -h|--help) usage ;;
+        *) echo "unknown option: $1" >&2; echo "use -h for more details" >&2; exit 1 ;;
+    esac
+done
+
+set -euo pipefail
+
+# the example data lives next to this script
+EXAMPLEDIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+main(){
+    if [[ $CHECKONLY -eq 0 ]]; then
+        [[ -e "$OUTDIR" ]] && die "$OUTDIR already exists. Remove it, choose another --outdir, or use --check-only"
+        check_bin starfish
+        check_bin makeblastdb
+        check_bin hmmsearch
+        check_bin mmseqs
+        STARFISHDIR=$(dirname -- "$(command -v -- starfish)")/../
+        echo "[$(date)] using starfish in $STARFISHDIR"
+
+        prepare_workspace
+        gene_finder
+        element_finder
+        region_finder
+    else
+        [[ -d "$OUTDIR" ]] || die "$OUTDIR does not exist, nothing to check"
+        cd "$OUTDIR"
+    fi
+
+    check_output
+}
+
+## Prepare workspace
+prepare_workspace(){
+    section "Prepare workspace"
+
+    # copy the example data into a fresh test directory
+    mkdir -p "$OUTDIR"
+    cp -r "$EXAMPLEDIR/ann" "$EXAMPLEDIR/assembly" "$EXAMPLEDIR/gff3" "$OUTDIR/"
+    cd "$OUTDIR"
+    mkdir -p logs
+
+    # create ome2*.txt files detailing the absolute path to each genome's gff3 and assembly
+    realpath assembly/* | perl -pe 's/^(.+?([^\/]+?).fasta)$/\2\t\1/' > ome2assembly.txt
+    realpath gff3/* | perl -pe 's/^(.+?([^\/]+?).final.gff3)$/\2\t\1/' > ome2gff.txt
+
+    # concatenate all gff3 files into a single file
+    cat gff3/*.gff3 > macpha6.gff3
+
+    # concatenate all assembly files and make a blastn database
+    mkdir blastdb
+    cut -f2 ome2assembly.txt | xargs cat > blastdb/macpha6.assemblies.fna
+    makeblastdb -in blastdb/macpha6.assemblies.fna -out blastdb/macpha6.assemblies -parse_seqids -dbtype nucl
+
+    # calculate %GC content across all genomes
+    "$STARFISHDIR/aux/seq-gc.sh" -Nbw 1000 blastdb/macpha6.assemblies.fna > macpha6.assemblies.gcContent_w1000.bed
+    rm blastdb/macpha6.assemblies.fna
+
+    # parse the provided (old format) eggnog mapper annotations
+    cut -f1,12 ann/*emapper.annotations | grep -v '#' | grep -v -P '\t-' | perl -pe 's/\t/\tEMAP\t/' | grep -vP '\tNA' > ann/macph6.gene2emap.txt
+
+    # retrieve the narrowest eggnog ortholog group per sequence and convert to mcl format
+    cut -f1,10 ann/*emapper.annotations | grep -v '#' | perl -pe 's/^([^\s]+?)\t([^\|]+).+$/\1\t\2/' > ann/macph6.gene2og.txt
+    "$STARFISHDIR/aux/geneOG2mclFormat.pl" -i ann/macph6.gene2og.txt -o ann/
+}
+
+## Gene finder module
+gene_finder(){
+    section "Gene finder module"
+    mkdir geneFinder
+
+    # de novo annotate tyrs with the provided YR HMM and amino acid queries
+    sf annotate annotate -T "$THREADS" -x macpha6_tyr -a ome2assembly.txt -g ome2gff.txt -p "$STARFISHDIR/db/YRsuperfams.p1-512.hmm" -P "$STARFISHDIR/db/YRsuperfamRefs.faa" -i tyr -o geneFinder/
+
+    # consolidate the newly predicted gene coordinates with the existing gff3
+    sf consolidate consolidate -o ./ -g macpha6.gff3 -G geneFinder/macpha6_tyr.filt_intersect.gff
+    realpath macpha6_tyr.filt_intersect.consolidated.gff | perl -pe 's/^/macpha6\t/' > ome2consolidatedGFF.txt
+
+    # organize tyrs into mutually exclusive neighborhoods separated by at least 10kb
+    sf sketch sketch -m 10000 -q geneFinder/macpha6_tyr.filt_intersect.ids -g ome2consolidatedGFF.txt -i s -x macpha6 -o geneFinder/
+
+    # pull out the coordinates of candidate captains only
+    grep -P '\ttyr\t' geneFinder/macpha6.bed > geneFinder/macpha6.tyr.bed
+}
+
+## Element finder module
+element_finder(){
+    section "Element finder module"
+    mkdir elementFinder
+
+    # search for elements using the predicted tyrs as starting points
+    sf insert insert -T "$THREADS" -a ome2assembly.txt -d blastdb/macpha6.assemblies -b geneFinder/macpha6.tyr.bed -i tyr -x macpha6 -o elementFinder/
+
+    # second round of insert with different parameters (output is not used downstream).
+    # On the example data this round finds no new boundaries, and insert stops with an
+    # error status when it finds nothing, so that one outcome is allowed here
+    # (the printed line is checked at the end)
+    sf insert_round2 insert -T "$THREADS" -a ome2assembly.txt -d blastdb/macpha6.assemblies -b elementFinder/macpha6.insert.bed -i tyr -x macpha6_round2 -o elementFinder/ --pid 80 --hsp 750 \
+        || grep -qF -- "$EXPECT_INSERT_ROUND2" logs/insert_round2.log \
+        || die "insert round 2 failed"
+
+    # pick reference boundaries, identify overlaps, name sites, find captain and cargo genes
+    sf summarize summarize -a ome2assembly.txt -b elementFinder/macpha6.insert.bed -x macpha6 -o elementFinder/ -S elementFinder/macpha6.insert.stats -g ome2consolidatedGFF.txt -A ann/macph6.gene2emap.txt -t geneFinder/macpha6_tyr.filt_intersect.ids
+
+    # add colors to features of interest for genome browsers
+    awk '{
+        if ($4 ~ /DR/) print $0 "\t255,255,0";
+        else if ($4 ~ /TIR/) print $0 "\t255,165,0";
+        else if ($5 ~ /tyr|cap/) print $0 "\t255,0,0";
+        else if ($5 != ".") print $0 "\t128,0,128";
+        else print $0 "\t169,169,169";
+    }' elementFinder/macpha6.elements.bed > elementFinder/macpha6.elements.color.bed
+
+    # assign elements to families using the best hit to the YR reference HMM profiles
+    hmmsearch --noali --notextw -E 0.001 --max --cpu "$THREADS" --tblout elementFinder/macpha6_tyr_vs_YRsuperfams.out "$STARFISHDIR/db/YRsuperfams.p1-512.hmm" geneFinder/macpha6_tyr.filt_intersect.fas > logs/hmmsearch.log
+    perl -p -e 's/ +/\t/g' elementFinder/macpha6_tyr_vs_YRsuperfams.out | cut -f1,3,5 | grep -v '#' | sort -k3,3g | awk '!x[$1]++' > elementFinder/macpha6_tyr_vs_YRsuperfams_besthits.txt
+
+    # replace captain IDs with starship IDs
+    grep -P '\tcap\t' elementFinder/macpha6.elements.bed | cut -f4,7 > elementFinder/macpha6.cap2ship.txt
+    "$STARFISHDIR/aux/searchReplace.pl" --strict -i elementFinder/macpha6_tyr_vs_YRsuperfams_besthits.txt -r elementFinder/macpha6.cap2ship.txt > elementFinder/macpha6_elements_vs_YRsuperfams_besthits.txt
+
+    # group starships into naves based on captain sequences
+    mmseqs easy-cluster geneFinder/macpha6_tyr.filt_intersect.fas elementFinder/macpha6_tyr elementFinder/ --threads "$THREADS" --min-seq-id 0.5 -c 0.25 --alignment-mode 3 --cov-mode 0 --cluster-reassign > logs/mmseqs.log
+    "$STARFISHDIR/aux/mmseqs2mclFormat.pl" -i elementFinder/macpha6_tyr_cluster.tsv -g navis -o elementFinder/
+
+    # group elements into haplotypes based on pairwise k-mer similarities
+    sf sim sim -m element -t nucl -b elementFinder/macpha6.elements.bed -x macpha6 -o elementFinder/ -a ome2assembly.txt
+    sf group group -m mcl -s elementFinder/macpha6.element.nucl.sim -i hap -o elementFinder/ -t 0.05
+
+    # replace captain IDs with starship IDs in the naves file, and merge naves with haplotypes
+    "$STARFISHDIR/aux/searchReplace.pl" -i elementFinder/macpha6_tyr_cluster.mcl -r elementFinder/macpha6.cap2ship.txt > elementFinder/macpha6.element_cluster.mcl
+    "$STARFISHDIR/aux/mergeGroupfiles.pl" -t elementFinder/macpha6.element_cluster.mcl -q elementFinder/macpha6.element.nucl.I1.5.mcl > elementFinder/macpha6.element.navis-hap.mcl
+    awk '{ for (i = 2; i <= NF; i++) print $i"\t"$1 }' elementFinder/macpha6.element.navis-hap.mcl > elementFinder/macpha6.element.navis-hap.txt
+
+    # add family and navis-haplotype to the element metadata
+    join -t$'\t' -1 1 -2 2 <(sort -t$'\t' -k1,1 elementFinder/macpha6.element.navis-hap.txt | grep -P '_e|_s') <(sort -t$'\t' -k2,2 elementFinder/macpha6.elements.feat) | awk -F'\t' '{print}' > elementFinder/macpha6.elements.temp.feat
+    echo -e "#elementID\tfamilyID\tnavisHapID\tcontigID\tcaptainID\telementBegin\telementEnd\telementLength\tstrand\tboundaryType\temptySiteID\temptyContig\temptyBegin\temptyEnd\temptySeq\tupDR\tdownDR\tDRedit\tupTIR\tdownTIR\tTIRedit\tnestedInside\tcontainNested" > elementFinder/macpha6.elements.ann.feat
+    join -t$'\t' -1 1 -2 1 <(sort -t$'\t' -k1,1 elementFinder/macpha6_elements_vs_YRsuperfams_besthits.txt | grep -P '_e|_s' | cut -f1,2) <(sort -t$'\t' -k1,1 elementFinder/macpha6.elements.temp.feat) | awk -F'\t' '{print}' >> elementFinder/macpha6.elements.ann.feat
+
+    # visualize nucmer alignments of elements against their empty sites with circos
+    if [[ $SKIPVIZ -eq 0 ]]; then
+        mkdir pairViz
+        sf pair-viz pair-viz -m all -t empty -T "$THREADS" -A nucmer -a ome2assembly.txt -b elementFinder/macpha6.elements.bed -S elementFinder/macpha6.elements.named.stats -o pairViz/
+    fi
+}
+
+## Region finder module
+region_finder(){
+    section "Region finder module"
+    mkdir regionFinder
+
+    # tyrs not found in any element (grep exits 1 if there are none, which is not an error)
+    grep -f <(comm -23 <(cut -f1 geneFinder/macpha6_tyr.filt_intersect.ids | sort) <(grep -P '\tcap\t|\ttyr\t' elementFinder/macpha6.elements.bed | cut -f4 | sort)) geneFinder/macpha6.tyr.bed > regionFinder/unaffiliated_tyrs.bed || [[ $? -eq 1 ]]
+
+    # keep low copy number orthogroups missing from few genomes
+    "$STARFISHDIR/aux/filterOG.pl" -O ann/macph6.gene2og.mcl -a 1 -c 5 -o ann/
+
+    # dereplicate to identify independently segregating element insertions
+    sf dereplicate dereplicate -e elementFinder/macpha6.element.navis-hap.mcl -t regionFinder/unaffiliated_tyrs.bed -F elementFinder/macpha6.elements.feat -S elementFinder/macpha6.elements.named.stats -O ann/macph6.gene2og.a1.c5.txt -g ome2gff.txt -x macpha6 -o regionFinder/ --flanking 3 --mismatching 1
+
+    # count the number of regions each navis-haplotype is found in
+    grep -v '#' regionFinder/macpha6.fog3.d600000.m1.dereplicated.txt | cut -f2 | sort | uniq -c | perl -pe 's/ +//' | sort -k1,1nr > regionFinder/macpha6.navis-hap.region_counts.txt
+    cat regionFinder/macpha6.navis-hap.region_counts.txt
+
+    # visualize haplotype alignments within each region with gggenomes
+    if [[ $SKIPVIZ -eq 0 ]]; then
+        mkdir locusViz
+        sf locus-viz locus-viz -T "$THREADS" -m region -a ome2assembly.txt -b elementFinder/macpha6.elements.bed -x macpha6 -o locusViz/ -A nucmer -r regionFinder/macpha6.fog3.d600000.m1.regions.txt -d regionFinder/macpha6.fog3.d600000.m1.dereplicated.txt -j regionFinder/macpha6.fog3.d600000.m1.haplotype_jaccard.sim -g ome2consolidatedGFF.txt --tags geneFinder/macpha6_tyr.filt_intersect.ids --gc macpha6.assemblies.gcContent_w1000.bed
+    fi
+}
+
+#### CHECKS ####
+
+FAILED=0
+
+pass(){ echo "PASS  $*"; }
+fail(){ echo "FAIL  $*"; FAILED=$((FAILED + 1)); }
+
+check_line(){
+    local log=$1 expected=$2
+    if [[ ! -f "logs/$log.log" ]]; then
+        fail "$log: logs/$log.log not found"
+    elif grep -qF -- "$expected" "logs/$log.log"; then
+        pass "$log: '$expected'"
+    else
+        fail "$log: expected '$expected' in logs/$log.log; nearest lines found:"
+        grep -F "found" "logs/$log.log" | sed 's/^/        /' | tail -5 || true
+    fi
+}
+
+check_value(){
+    local name=$1 expected=$2 actual=$3
+    if [[ "$expected" == "$actual" ]]; then
+        pass "$name: $actual"
+    else
+        fail "$name: expected '$expected', got '$actual'"
+    fi
+}
+
+check_file(){
+    local file
+    for file in "$@"; do
+        if [[ -s "$file" ]]; then
+            pass "file exists and is not empty: $file"
+        else
+            fail "missing or empty file: $file"
+        fi
+    done
+}
+
+check_png(){
+    local dir=$1 n
+    n=$(find "$dir" -name '*.png' -size +0 2>/dev/null | wc -l)
+    if [[ $n -gt 0 ]]; then
+        pass "$dir contains $n .png figure(s)"
+    else
+        fail "$dir contains no .png figures"
+    fi
+}
+
+check_output(){
+    section "Checking output against expected results"
+
+    # printed results
+    check_line annotate "$EXPECT_ANNOTATE"
+    check_line sketch "$EXPECT_SKETCH"
+    check_line insert "$EXPECT_INSERT"
+    check_line insert_round2 "$EXPECT_INSERT_ROUND2"
+    check_line dereplicate "$EXPECT_DEREPLICATE"
+
+    # number of elements and their families
+    local feat=elementFinder/macpha6.elements.ann.feat
+    if [[ -s $feat ]]; then
+        check_value "elements in $feat" "$EXPECT_ELEMENTS" "$(grep -vc '^#' "$feat" || true)"
+        check_value "elements per family" "$EXPECT_FAMILIES" "$(grep -v '^#' "$feat" | cut -f2 | sort | uniq -c | awk '{print $2":"$1}' | paste -sd' ')"
+    else
+        fail "missing or empty file: $feat"
+    fi
+
+    # regions per navis-haplotype
+    local counts=regionFinder/macpha6.navis-hap.region_counts.txt
+    if [[ -n "$EXPECT_NAVISHAP_REGIONS" ]]; then
+        check_value "regions per navis-haplotype" "$EXPECT_NAVISHAP_REGIONS" "$(cat "$counts" 2>/dev/null)"
+    elif [[ -s $counts ]]; then
+        echo "INFO  regions per navis-haplotype (no expected value set):"
+        sed 's/^/        /' "$counts"
+    fi
+
+    # key output files
+    check_file \
+        geneFinder/macpha6_tyr.filt_intersect.gff \
+        geneFinder/macpha6_tyr.filt_intersect.fas \
+        geneFinder/macpha6_tyr.filt_intersect.ids \
+        geneFinder/macpha6.bed \
+        geneFinder/macpha6.tyr.bed \
+        elementFinder/macpha6.insert.bed \
+        elementFinder/macpha6.insert.stats \
+        elementFinder/macpha6.elements.bed \
+        elementFinder/macpha6.elements.feat \
+        elementFinder/macpha6.elements.fna \
+        elementFinder/macpha6.elements.named.stats \
+        elementFinder/macpha6.elements.ann.feat \
+        regionFinder/macpha6.fog3.d600000.m1.dereplicated.txt \
+        regionFinder/macpha6.fog3.d600000.m1.regions.txt \
+        regionFinder/macpha6.fog3.d600000.m1.haplotype_jaccard.sim
+    local mat
+    for mat in regionFinder/*.mat; do check_file "$mat"; done
+
+    # figures
+    [[ -d pairViz ]] && check_png pairViz
+    [[ -d locusViz ]] && check_png locusViz
+
+    echo
+    if [[ $FAILED -gt 0 ]]; then
+        echo "[$(date)] $FAILED check(s) FAILED"
+        exit 1
+    fi
+    echo "[$(date)] all checks passed"
+}
+
+main
