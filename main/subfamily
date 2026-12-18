@@ -1,0 +1,484 @@
+#!/usr/bin/env perl
+use warnings;
+use strict;
+use Data::Dumper;
+use File::Basename;
+use File::Temp qw(tempdir);
+use Getopt::Long qw(:config auto_abbrev no_ignore_case);
+use Sort::Naturally;
+use FileHandle;
+$|=1;
+# Fishtank lib
+use Fishtank::Utils qw(dim_0_hash dim_1_hash Fasta_hash_many_files Glofish_bed_hash Parse_known_elements Reverse_complement Commandline_check Open_FH);
+
+sub usage {
+	my $message = shift;
+	my $usage = qq/
+usage: starfish subfamily [args]
+
+calculate pairwise similarity between the mobilisation components of elements.
+
+Required:
+-b, --bed           FILE   BED file with feature coordinates of mobile elements.
+                           (output by starfish summarize)
+-a, --assembly      FILE   2 column tsv: genomeID, path to assembly FASTA.
+-f, --family        FILE   2 column tsv: elementID or captainID, familyID.
+                           (e.g., the .family.txt file output by starfish family)
+-r, --region        STR    region of the mobilisation component to compare,
+                           either 'downstream', 'captain' or 'spacer'.
+-x, --prefix        STR    prefix for naming all output files.
+-o, --outdir        DIR    output directory.
+
+Required, with defaults:
+--length            INT    length in bp of the region to compare.
+                           (default: 1000; ignored if --region spacer)
+--minlength         INT    min length in bp of a 'spacer' region to compare.
+                           (default: 100)
+--mincov            FLT    min coverage of both sequences in a pair for that
+                           pair to receive a nonzero score in the .sim file.
+                           (default: 0.95)
+-T, --threads       INT    number of threads.
+                           (default: 1)
+
+Optional:
+-h, --help                 print more details and exit.
+
+Subfamilies are monophyletic lineages of elements within a family that maintain
+approximately 80% nucleotide identity across 100% of the length of their
+mobilisation component (the captain and its termini). This script does not
+assign subfamilies itself: it measures pairwise nucleotide identity and
+coverage between elements of the same family, and writes those measurements for
+a grouping tool (e.g., starfish group) to cluster.
+
+The --region options are three homologous stretches of the mobilisation
+component, any of which may be used to delimit subfamilies:
+  downstream  the first --length bp downstream of the 5' terminus, i.e., the
+              first --length bp inside the element, starting at the element
+              boundary that lies upstream of the captain. Elements shorter
+              than --length bp are not compared.
+  captain     the first --length bp of the captain coding region, starting at
+              its start codon. Genomic DNA is used, so any introns are
+              included. Captains shorter than --length bp are not compared.
+              This is the only option available for captains that have no
+              element boundaries.
+  spacer      all DNA between the 5' terminus and the base before the captain
+              start codon. Its length varies per element; spacers shorter than
+              --minlength bp are not compared.
+All regions are oriented 5' to 3' with respect to the captain, so elements on
+either strand are directly comparable. One region is compared per run.
+
+Elements are only ever compared with other elements of the same family. All
+elements with a captain are reported in the .elements.tsv file, including those
+that were not compared, so that no element is silently dropped: elements with no
+entry in --family are labeled 'unassigned'; elements whose region could not be
+retrieved are labeled 'fail', with the reason.
+
+Alignments are calculated with blastn. For each pair, the highest scoring set of
+non-overlapping alignments on a single strand is retained, and identity and
+coverage are calculated across that set.
+
+/;
+	if (not defined $message) {
+		$message = $usage;
+	} else {
+		$message = "$message\nuse -h for more details\n\n" ;
+	}
+	die($message);
+}
+
+main: {
+
+	# parse and check options
+	my %opts;
+	GetOptions(\%opts,
+		'bed|b=s',
+		'assembly|a=s',
+		'family|f=s',
+		'region|r=s',
+		'prefix|x=s',
+		'outdir|o=s',
+		'length=i',
+		'minlength=i',
+		'mincov=f',
+		'threads|T=i',
+		'h|help');
+	Opts_check(\%opts);
+
+	# check dependencies
+	my @commandlines = ("blastn", "makeblastdb");
+	Commandline_check(\@commandlines);
+
+	print "\nKey parameters:
+--region      $opts{'region'}\n";
+	print "--length      $opts{'length'}\n" if ($opts{'region'} ne 'spacer');
+	print "--minlength   $opts{'minlength'}\n" if ($opts{'region'} eq 'spacer');
+	print "--mincov      $opts{'mincov'}\n";
+
+	#######################################
+	#### FORMAT CHECK AND READ IN DATA ####
+	#######################################
+
+		my $datestring = localtime();
+		print "\n[$datestring] reading in data..\n";
+
+		# Load up all assembly sequences into a single hash
+		# structured: {contigID} = sequence
+		my ($sequencePaths) = dim_0_hash($opts{'assembly'}, "\t", "1");
+		my ($id2sequence) = Fasta_hash_many_files($sequencePaths);
+
+		# Parse info from Starship regions
+		# structured: {contigID}{regionID}{featureID} = [begin, end, strand, tag, annotation]
+		my ($starshipFeatures) = Glofish_bed_hash($opts{'bed'});
+
+		# Parse the coordinates of any elements with 'cap' genes
+		# elementBegin and elementEnd are the upmost and downmost coordinates associated with this captain
+		# structured: {contigID}{regionID}{capID} = [elementBegin, elementEnd, strand, tag, ann]
+		my ($unitCoords, $unitCount) = Parse_known_elements($starshipFeatures);
+		usage("\nError: no elements with captains found in $opts{'bed'}\n") if ($unitCount == 0);
+
+		# Parse family assignments, which may be keyed by either elementID or captainID
+		# structured: {elementID or captainID} = familyID
+		my ($id2family) = dim_1_hash($opts{'family'}, "\t", "0:1");
+
+		$datestring = localtime();
+		print "[$datestring] found $unitCount elements with captains in $opts{'bed'}\n";
+
+	###############################
+	#### PARSE REGION SEQUENCE ####
+	###############################
+
+		$datestring = localtime();
+		print "[$datestring] parsing the '$opts{'region'}' region of the mobilisation component of each element..\n";
+
+		# structured: {elementID} = [captainID, familyID, status, reason, sequence]
+		my ($element2region) = Parse_region_sequence($unitCoords, $starshipFeatures, $id2sequence, $id2family, $opts{'region'}, $opts{'length'}, $opts{'minlength'});
+
+		# count up what we have to compare, by family
+		# structured: {familyID}{elementID} = sequence
+		my (%family2element, %statusCount);
+		foreach my $elementID (keys %{$element2region}) {
+			my ($captainID, $familyID, $status, $reason, $sequence) = @{$element2region->{$elementID}};
+			$statusCount{$status}++;
+			$family2element{$familyID}{$elementID} = $sequence if ($status eq 'compared');
+		}
+		foreach my $status (nsort keys %statusCount) {
+			$datestring = localtime();
+			print "[$datestring] $statusCount{$status} elements with status '$status'\n";
+		}
+		my $comparableCount = (defined $statusCount{'compared'}) ? $statusCount{'compared'} : 0;
+		if ($comparableCount == 0) {
+			$datestring = localtime();
+			print "[$datestring] error: no elements have both a family and a retrievable '$opts{'region'}' region, so there is nothing to compare\n";
+			exit(1);
+		}
+
+	############################################
+	#### ALIGN ALL PAIRS WITHIN EACH FAMILY ####
+	############################################
+
+		$datestring = localtime();
+		print "[$datestring] aligning all pairs of elements within each of ".scalar(keys %family2element)." families with blastn..\n";
+
+		# structured: {idA}{idB} = [ident, covA, covB, alnlen]
+		my ($pairwise) = Align_all_pairs_by_family(\%family2element, $opts{'outdir'}, $opts{'prefix'}, $opts{'region'}, $opts{'threads'});
+
+	#######################
+	#### PRINT RESULTS ####
+	#######################
+
+		$datestring = localtime();
+		print "[$datestring] printing pairwise identity and coverage..\n";
+
+		my $outbase = "$opts{'outdir'}/$opts{'prefix'}.subfamily.$opts{'region'}";
+		Print_element_file($element2region, "$outbase.elements.tsv");
+		my ($pairCount) = Print_pairs_file($pairwise, \%family2element, $opts{'region'}, "$outbase.pairs.tsv");
+		Print_sim_file($pairwise, \%family2element, $opts{'mincov'}, "$outbase.sim");
+
+		$datestring = localtime();
+		print "[$datestring] printed $pairCount pairwise comparisons to $outbase.pairs.tsv\n";
+		print "[$datestring] printed per-element details to $outbase.elements.tsv\n";
+		print "[$datestring] printed scores for grouping to $outbase.sim\n";
+
+		$datestring = localtime();
+		print "[$datestring] done\n";
+
+}
+
+sub Parse_region_sequence {
+	my ($unitCoords, $starshipFeatures, $id2sequence, $id2family, $REGION, $LENGTH, $MINLENGTH) = @_;
+	my %element2region;
+
+	foreach my $contigID (keys %{$unitCoords}) {
+		foreach my $elementID (keys %{$unitCoords->{$contigID}}) {
+			foreach my $captainID (keys %{$unitCoords->{$contigID}->{$elementID}}) {
+				my ($elementBegin, $elementEnd, $strand) = @{$unitCoords->{$contigID}->{$elementID}->{$captainID}};
+
+				# captain coordinates come from the 'cap' feature itself
+				my ($capBegin, $capEnd) = @{$starshipFeatures->{$contigID}->{$elementID}->{$captainID}}[0,1];
+
+				# an element whose boundaries are identical to its captain's has no termini, so only its captain can be compared
+				my $hasBoundaries = (($elementBegin < $capBegin) || ($elementEnd > $capEnd)) ? 1 : 0;
+
+				# family assignments may be keyed by either elementID or captainID
+				my $familyID = 'unassigned';
+				if (defined $id2family->{$elementID}) {
+					$familyID = $id2family->{$elementID};
+				} elsif (defined $id2family->{$captainID}) {
+					$familyID = $id2family->{$captainID};
+				}
+
+				my ($status, $reason, $sequence) = ('fail', '.', undef);
+				if (not exists $id2sequence->{$contigID}) {
+					$reason = 'no_contig_sequence';
+				} elsif ($familyID eq 'unassigned') {
+					$reason = 'no_family';
+				} else {
+					my ($begin, $end, $failReason);
+					if ($REGION eq 'captain') {
+						if (($capEnd - $capBegin + 1) < $LENGTH) {
+							$failReason = 'captain_shorter_than_length';
+						} elsif ($strand eq '-') {
+							($begin, $end) = ($capEnd - $LENGTH + 1, $capEnd);
+						} else {
+							($begin, $end) = ($capBegin, $capBegin + $LENGTH - 1);
+						}
+					} elsif ($hasBoundaries == 0) {
+						$failReason = 'no_element_boundaries';
+					} elsif ($REGION eq 'downstream') {
+						if (($elementEnd - $elementBegin + 1) < $LENGTH) {
+							$failReason = 'element_shorter_than_length';
+						} elsif ($strand eq '-') {
+							($begin, $end) = ($elementEnd - $LENGTH + 1, $elementEnd);
+						} else {
+							($begin, $end) = ($elementBegin, $elementBegin + $LENGTH - 1);
+						}
+					} elsif ($REGION eq 'spacer') {
+						if ($strand eq '-') {
+							($begin, $end) = ($capEnd + 1, $elementEnd);
+						} else {
+							($begin, $end) = ($elementBegin, $capBegin - 1);
+						}
+						$failReason = 'spacer_shorter_than_minlength' if (($end - $begin + 1) < $MINLENGTH);
+					}
+
+					if (defined $failReason) {
+						$reason = $failReason;
+					} else {
+						# clamp to the contig, in case boundaries were extended past its end
+						my $contigLength = length($id2sequence->{$contigID});
+						$begin = 1 if ($begin < 1);
+						$end = $contigLength if ($end > $contigLength);
+						if (($end - $begin + 1) < $MINLENGTH) {
+							$reason = 'region_truncated_by_contig_end';
+						} else {
+							$sequence = substr($id2sequence->{$contigID}, $begin - 1, $end - $begin + 1);
+							# orient 5' to 3' with respect to the captain
+							$sequence = Reverse_complement($sequence, $elementID) if ($strand eq '-');
+							$status = 'compared';
+						}
+					}
+				}
+				push @{$element2region{$elementID}}, $captainID, $familyID, $status, $reason, $sequence;
+			}
+		}
+	}
+	return(\%element2region);
+}
+
+sub Align_all_pairs_by_family {
+	my ($family2element, $OUTDIR, $PREFIX, $REGION, $THREADS) = @_;
+	my %pairwise;
+
+	# all sequence and blast files are temporary: only the measurements are kept
+	my $tempdir = tempdir("$OUTDIR/$PREFIX.subfamily.$REGION.XXXXXX", CLEANUP => 1);
+
+	foreach my $familyID (nsort keys %{$family2element}) {
+		my $elementCount = scalar(keys %{$family2element->{$familyID}});
+		my $datestring = localtime();
+		if ($elementCount == 1) {
+			print "[$datestring] family $familyID has a single element, so there is nothing to align\n";
+			next;
+		}
+		print "[$datestring] aligning $elementCount elements of family $familyID..\n";
+
+		my $faFile = "$tempdir/$familyID.fna";
+		my ($faOUT) = Open_FH($faFile);
+		foreach my $elementID (nsort keys %{$family2element->{$familyID}}) {
+			print $faOUT ">$elementID\n$family2element->{$familyID}->{$elementID}\n";
+		}
+		close($faOUT);
+
+		my ($failcheck) = system("makeblastdb -in $faFile -out $tempdir/$familyID -dbtype nucl -parse_seqids > $tempdir/$familyID.makeblastdb.log 2>&1");
+		if ($failcheck != 0) {
+			print "[$datestring] error: something went wrong with makeblastdb for family $familyID, check $tempdir/$familyID.makeblastdb.log\n";
+			exit(1);
+		}
+
+		# -dust no because the termini of elements are often repeat rich, and masking them would deflate coverage
+		my $blastFile = "$tempdir/$familyID.blastn.out";
+		($failcheck) = system("blastn -task blastn -word_size 11 -dust no -evalue 1e-5 -max_target_seqs $elementCount -num_threads $THREADS -query $faFile -db $tempdir/$familyID -outfmt \"6 qseqid sseqid qstart qend sstart send length nident bitscore\" -out $blastFile 2> $tempdir/$familyID.blastn.log");
+		if ($failcheck != 0) {
+			print "[$datestring] error: something went wrong with blastn for family $familyID, check $tempdir/$familyID.blastn.log\n";
+			exit(1);
+		}
+
+		# gather all HSPs per ordered pair of sequences and per strand
+		# structured: {idA}{idB}{strand} = [[bitscore, qstart, qend, sstart, send, length, nident], ..]
+		my %hsps;
+		open(my $IN, '<', $blastFile) or die("\nError: could not open $blastFile for reading\n");
+		while (my $line = <$IN>) {
+			chomp $line;
+			my ($qseqid, $sseqid, $qstart, $qend, $sstart, $send, $length, $nident, $bitscore) = split("\t", $line);
+			next if ($qseqid eq $sseqid);
+			my $strand = ($sstart <= $send) ? 'plus' : 'minus';
+			($sstart, $send) = ($send, $sstart) if ($sstart > $send);
+			push @{$hsps{$qseqid}{$sseqid}{$strand}}, [$bitscore, $qstart, $qend, $sstart, $send, $length, $nident];
+		}
+		close($IN);
+
+		foreach my $idA (keys %hsps) {
+			foreach my $idB (keys %{$hsps{$idA}}) {
+				my ($bestIdent, $bestCovA, $bestCovB, $bestAlnLen, $bestAligned) = (0, 0, 0, 0, 0);
+				foreach my $strand (keys %{$hsps{$idA}{$idB}}) {
+					my ($ident, $alnLen, $coveredA, $coveredB) = Stitch_hsps($hsps{$idA}{$idB}{$strand});
+					# the strand with the most aligned bases wins, so that an inverted repeat cannot mask the true relationship
+					if ($coveredA > $bestAligned) {
+						$bestAligned = $coveredA;
+						$bestIdent = $ident;
+						$bestCovA = $coveredA / length($family2element->{$familyID}->{$idA});
+						$bestCovB = $coveredB / length($family2element->{$familyID}->{$idB});
+						$bestAlnLen = $alnLen;
+					}
+				}
+				$bestCovA = 1 if ($bestCovA > 1);
+				$bestCovB = 1 if ($bestCovB > 1);
+				push @{$pairwise{$idA}{$idB}}, $bestIdent, $bestCovA, $bestCovB, $bestAlnLen;
+			}
+		}
+	}
+	return(\%pairwise);
+}
+
+sub Stitch_hsps {
+	my ($hspsRef) = @_;
+	my (@acceptedA, @acceptedB);
+	my ($ident, $alnLen, $coveredA, $coveredB) = (0, 0, 0, 0);
+
+	# greedily accept the highest scoring alignments, skipping any that overlap an accepted
+	# alignment in either sequence, so that no base is ever counted twice
+	foreach my $hsp (sort {$b->[0] <=> $a->[0]} @{$hspsRef}) {
+		my ($bitscore, $qstart, $qend, $sstart, $send, $length, $nident) = @{$hsp};
+		($qstart, $qend) = ($qend, $qstart) if ($qstart > $qend);
+		next if (Overlaps_any($qstart, $qend, \@acceptedA));
+		next if (Overlaps_any($sstart, $send, \@acceptedB));
+		push @acceptedA, [$qstart, $qend];
+		push @acceptedB, [$sstart, $send];
+		$ident += $nident;
+		$alnLen += $length;
+		$coveredA += $qend - $qstart + 1;
+		$coveredB += $send - $sstart + 1;
+	}
+	$ident = ($alnLen > 0) ? $ident / $alnLen : 0;
+	return($ident, $alnLen, $coveredA, $coveredB);
+}
+
+sub Overlaps_any {
+	my ($begin, $end, $accepted) = @_;
+	foreach my $interval (@{$accepted}) {
+		return(1) if (($begin <= $interval->[1]) && ($end >= $interval->[0]));
+	}
+	return(0);
+}
+
+sub Print_element_file {
+	my ($element2region, $outfile) = @_;
+	my ($OUT) = Open_FH($outfile, "#elementID\tcaptainID\tfamilyID\tstatus\treason\tregionLength\n");
+	foreach my $elementID (nsort keys %{$element2region}) {
+		my ($captainID, $familyID, $status, $reason, $sequence) = @{$element2region->{$elementID}};
+		my $regionLength = (defined $sequence) ? length($sequence) : '.';
+		print $OUT "$elementID\t$captainID\t$familyID\t$status\t$reason\t$regionLength\n";
+	}
+}
+
+sub Print_pairs_file {
+	my ($pairwise, $family2element, $REGION, $outfile) = @_;
+	my ($OUT) = Open_FH($outfile, "#idA\tidB\tgroupID\tident\tcovA\tcovB\talnlen\tlenA\tlenB\tregion\n");
+	my $pairCount = 0;
+
+	# every pair of elements within a family is printed, including pairs with no alignment,
+	# so that a grouping tool never has to guess whether a missing pair failed or was not tried
+	foreach my $familyID (nsort keys %{$family2element}) {
+		my @elementIDs = nsort keys %{$family2element->{$familyID}};
+		foreach my $idA (@elementIDs) {
+			foreach my $idB (@elementIDs) {
+				next if ($idA eq $idB);
+				my ($ident, $covA, $covB, $alnLen) = (0, 0, 0, 0);
+				($ident, $covA, $covB, $alnLen) = @{$pairwise->{$idA}->{$idB}} if (defined $pairwise->{$idA}->{$idB});
+				print $OUT join("\t", $idA, $idB, $familyID, sprintf("%.4f", $ident), sprintf("%.4f", $covA), sprintf("%.4f", $covB), $alnLen, length($family2element->{$familyID}->{$idA}), length($family2element->{$familyID}->{$idB}), $REGION)."\n";
+				$pairCount++;
+			}
+		}
+	}
+	return($pairCount);
+}
+
+sub Print_sim_file {
+	my ($pairwise, $family2element, $MINCOV, $outfile) = @_;
+	my ($OUT) = Open_FH($outfile);
+
+	# a pair only scores if both sequences are covered, so that a short shared stretch
+	# at high identity cannot by itself place two elements in the same subfamily
+	foreach my $familyID (nsort keys %{$family2element}) {
+		my @elementIDs = nsort keys %{$family2element->{$familyID}};
+		foreach my $idA (@elementIDs) {
+			# every element is compared with itself so that elements with no similarity to any
+			# other element are still grouped, as subfamilies of their own
+			print $OUT "$idA\t$idA\t1.0000\n";
+			foreach my $idB (@elementIDs) {
+				next if ($idA eq $idB);
+				my $score = 0;
+				if (defined $pairwise->{$idA}->{$idB}) {
+					my ($ident, $covA, $covB, $alnLen) = @{$pairwise->{$idA}->{$idB}};
+					$score = $ident if (($covA >= $MINCOV) && ($covB >= $MINCOV));
+				}
+				print $OUT "$idA\t$idB\t".sprintf("%.4f", $score)."\n";
+			}
+		}
+	}
+}
+
+sub Opts_check {
+	my ($opts) = @_;
+	usage() if (exists $opts->{'h'});
+	usage("\nError: no arguments provided\n") if (scalar keys %{$opts} == 0);
+	usage("\nError: please provide a string to --prefix\n") if (not defined $opts->{'prefix'});
+	usage("\nError: please provide a directory to --outdir\n") if (not defined $opts->{'outdir'});
+	usage("\nError: the directory provided to --outdir does not exist\n") if (! -d $opts->{'outdir'});
+	usage("\nError: please provide a file to --bed\n") if (not defined $opts->{'bed'});
+	usage("\nError: the file provided to --bed does not exist\n") if (! -f $opts->{'bed'});
+	usage("\nError: please provide a file to --assembly\n") if (not defined $opts->{'assembly'});
+	usage("\nError: the file provided to --assembly does not exist\n") if (! -f $opts->{'assembly'});
+	usage("\nError: please provide a file to --family\n") if (not defined $opts->{'family'});
+	usage("\nError: the file provided to --family does not exist\n") if (! -f $opts->{'family'});
+	if (not defined $opts->{'region'}) {
+		usage("\nError: you must specify an option for --region, either 'downstream', 'captain' or 'spacer'\n");
+	} elsif ($opts->{'region'} !~ m/^downstream$|^captain$|^spacer$/) {
+		usage("\nError: unrecognized option for --region, must be either 'downstream', 'captain' or 'spacer'\n");
+	}
+	if (not defined $opts->{'length'}) {
+		$opts->{'length'} = 1000;
+	} elsif ($opts->{'length'} < 1) {
+		usage("\nError: --length must be a positive integer\n");
+	}
+	if (not defined $opts->{'minlength'}) {
+		$opts->{'minlength'} = 100;
+	} elsif ($opts->{'minlength'} < 1) {
+		usage("\nError: --minlength must be a positive integer\n");
+	}
+	if (not defined $opts->{'mincov'}) {
+		$opts->{'mincov'} = 0.95;
+	} elsif (($opts->{'mincov'} < 0) || ($opts->{'mincov'} > 1)) {
+		usage("\nError: --mincov must be between 0 and 1\n");
+	}
+	$opts->{'threads'} = 1 if (not defined $opts->{'threads'});
+}
