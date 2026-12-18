@@ -29,7 +29,7 @@ Required, with defaults:
 -l, --minLWR      FLT    minimum likelihood weight needed to call a family.
                          (default: 0.9)
 -c, --minCov      FLT    minimum fraction of reference alignment columns a
-                         query must cover to be placed. (default: 0.3)
+                         query must cover to be placed. (default: 0.2)
 -s, --support     INT    bootstrap replicates used to score each assignment.
                          0 turns the bootstrap off. (default: 100)
 -T, --threads     INT    number of threads to use for parallel processes.
@@ -746,7 +746,7 @@ sub Opts_check {
 		usage("\nError: --support must be 0 or a positive integer\n");
 	}
 	if (not defined $opts->{'minCov'}) {
-		$opts->{'minCov'} = 0.3;
+		$opts->{'minCov'} = 0.2;
 	} elsif ($opts->{'minCov'} < 0 || $opts->{'minCov'} > 1) {
 		usage("\nError: --minCov must be between 0 and 1\n");
 	}
