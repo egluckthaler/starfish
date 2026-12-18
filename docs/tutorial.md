@@ -17,7 +17,7 @@
   src="../assets/starfishWorkflow_v1.1.png"
   style="display: center; margin: 0 auto; max-width: 400px">
 
-We have provided example data from [Gluck-Thaler et al. 2022](https://academic.oup.com/mbe/article/39/5/msac109/6588634) to illustrate a step-by-step analysis. These data consist of 6 *Starship Voyager* (belonging to the Voyager-family) and 1 *Starship Defiant* (belonging to the Prometheus-family) insertions found in 6 *Macrophomina phaseolina* genomes. To complete the tutorial, you must have [installed starfish on your machine](installation.md). The tutorial takes ~25 min with 2 processors. Many commands produce checkpoint files that are useful for restarting an interrupted analysis. Simply remove these .checkpoint files to start an analysis from scratch. 
+We have provided example data from [Gluck-Thaler et al. 2022](https://academic.oup.com/mbe/article/39/5/msac109/6588634) to illustrate a step-by-step analysis. These data consist of 6 *Starship Voyager* and 1 *Starship Defiant* insertion found in 6 *Macrophomina phaseolina* genomes. Against the reference captain phylogeny shipped with starfish v2, the 6 Voyager captains are assigned to the Cephalus family and the Defiant captain to Ananke. To complete the tutorial, you must have [installed starfish on your machine](installation.md). The tutorial takes ~45 min with 2 processors, of which ```starfish family``` is about a third because of its bootstrap replicates. Many commands produce checkpoint files that are useful for restarting an interrupted analysis. Simply remove these .checkpoint files to start an analysis from scratch. 
 
 If you want to apply the steps in this tutorial to your own data, you might have to modify some of the commands to take into account the names of your files. For example, the following code only works for gff3 files that end in ```.final.gff3```:
 
@@ -102,14 +102,14 @@ mkdir geneFinder
 
 *de novo* annotate tyrs with the provided YR HMM and amino acid queries (~10min):
 ```
-starfish annotate -T 2 -x macpha6_tyr -a ome2assembly.txt -g ome2gff.txt -p $STARFISHDIR/db/YRsuperfams.p1-512.hmm -P $STARFISHDIR/db/YRsuperfamRefs.faa -i tyr -o geneFinder/
+starfish annotate -T 2 -x macpha6_tyr -a ome2assembly.txt -g ome2gff.txt -p $STARFISHDIR/db/captainRefs/captainRefs_1028.hmm -P $STARFISHDIR/db/captainRefs/captainRefs_1028.fasta -i tyr -o geneFinder/
 ```
 
 NB: If annotating multiple genes in addition to tyrs, do NOT run this command for different genes using the same output directory. Unique output directories should be used for each gene if annotating multiple genes! Failure to do so will result in unexpected errors. 
 
 you should observe the following printed output:
 ```
-found 1 new tyr genes and 9 tyr genes that overlap with 11 existing genes
+found 1 new tyr genes and 11 tyr genes that overlap with 13 existing genes
 ```
 
 all of the final output files associated with the newly predicted genes will have the suffix ```filt_intersect``` if a gff of existing gene annotations was provided and if new genes were de novo annotated. If a gff was not provided or if no new genes were de novo annotated, the final output files will have the suffix ```filt```. If .filt_intersect files were output, use those file moving forward; otherwise, use the .filt files.
@@ -131,7 +131,7 @@ starfish sketch -m 10000 -q geneFinder/macpha6_tyr.filt_intersect.ids -g ome2con
 
 you should observe the following printed output:
 ```
-found 10 neighborhoods containing input query genes
+found 12 neighborhoods containing input query genes
 ```
 
 neighborhoods will often contain intervening genes located between genes of interest so pull out the coordinates of candidate captains only:
@@ -162,7 +162,7 @@ starfish insert -T 2 -a ome2assembly.txt -d blastdb/macpha6.assemblies -b geneFi
 
 you should observe the following printed output:
 ```
-found element boundaries and insertion sites for 7 tyr captains out of 10 input captains
+found element boundaries and insertion sites for 7 tyr captains out of 12 input captains
 ```
 
 a insert.bed file containing the boundaries of candidate elements will be output, along with a .stats file that contains data on the insertion sites associated with each boundary prediction. These are intermediate files that you do not have to look at, but are good to have for record keeping and used for some downstream analyses. Since the upstream sequences of tyrs are searched against multiple genomes, there will likely be multiple candidate boundaries and insertion sites per tyr, many of which will be filtered out at later steps.
@@ -199,6 +199,13 @@ first, assign all *Starships* to a family by placing their captains on the refer
 ```
 starfish family -T 2 -q geneFinder/macpha6_tyr.filt_intersect.fas -x macpha6_tyr -o elementFinder/
 ```
+
+you should observe the following printed output:
+```
+results by status: ambiguous 2, assigned 10
+```
+
+the family of each captain is written to ```elementFinder/macpha6_tyr.family.txt```, with the evidence behind each call in the accompanying .tsv file. Of the 7 captains that have an element, 6 are assigned to the Cephalus family and 1 to Ananke.
 
 replace all captain IDs with starship IDs to simplify downstream parsing:
 ```
@@ -323,6 +330,12 @@ element haplotypes consist of predicted mobile element sequences. Empty haplotyp
 one of the best pieces of evidence that a starship is real is if you find the same subfamily-haplotype in at least two different regions because this demonstrates that the subfamily-haplotype is a single transposing unit. Count the number of regions each subfamily-haplotype is found in: 
 ```
 grep -v '#' regionFinder/macpha6.fog3.d600000.m1.dereplicated.txt | cut -f2 | sort | uniq -c | perl -pe 's/ +//' | sort -k1,1nr
+```
+
+which gives:
+```
+5 sf0001-hap0001
+1 sf0002-hap0002
 ```
 
 as before, it is strongly recommended to look at haplotype alignments within each region to manually filter out false positives. We have streamlined the inspection process by using gggenomes to visualize nucmer alignments (takes ~5min):
