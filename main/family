@@ -1,0 +1,761 @@
+#!/usr/bin/env perl
+use warnings;
+use strict;
+use Data::Dumper;
+use File::Basename;
+use Getopt::Long qw(:config auto_abbrev no_ignore_case);
+use Sort::Naturally;
+use FileHandle;
+use Cwd 'abs_path';
+$|=1;
+# Fishtank lib
+use Fishtank::Utils qw(Commandline_check Fasta_hash_nospace Open_FH);
+
+sub usage {
+	my $message = shift;
+	my $usage = qq/
+usage: starfish family [args]
+
+assign captains to families by phylogenetic placement on a reference tree.
+
+Required:
+-q, --query       FILE   FASTA file of captain amino acid sequences.
+-x, --prefix      STR    prefix for naming all output files.
+-o, --outdir      DIR    output directory.
+
+Required, with defaults:
+-r, --refdir      DIR    directory with the captain reference set.
+                         (default: <starfish>\/db\/captainRefs)
+-l, --minLWR      FLT    minimum likelihood weight needed to call a family.
+                         (default: 0.9)
+-c, --minCov      FLT    minimum fraction of reference alignment columns a
+                         query must cover to be placed. (default: 0.2)
+-s, --support     INT    bootstrap replicates used to score each assignment.
+                         0 turns the bootstrap off. (default: 100)
+-T, --threads     INT    number of threads to use for parallel processes.
+                         (default: 6)
+
+Optional:
+--noFamilyLabel   STR    label the reference set uses for captains in no family.
+                         (default: no_family)
+--graft                  also write <prefix>.placed.newick, the reference tree
+                         with queries grafted onto their best placements.
+-f, --force              force all steps, instead of skipping if output already exists.
+-h, --help               print more details and exit.
+
+/;
+	if (not defined $message) {
+		$message = $usage;
+	} else {
+		$message = "$message\nuse -h for more details\n\n" ;
+	}
+	die($message);
+}
+
+main: {
+
+	# parse and check options
+	my %opts;
+	GetOptions(\%opts,
+		'query|q=s',
+		'prefix|x=s',
+		'outdir|o=s',
+		'refdir|r=s',
+		'minLWR|minlwr|l=f',
+		'minCov|mincov|c=f',
+		'support|s=i',
+		'threads|T=i',
+		'noFamilyLabel=s',
+		'graft',
+		'force|f',
+		'h|help');
+	Opts_check(\%opts);
+
+	# check dependencies
+	my @commandlines = ("mafft", "epa-ng", "gappa");
+	Commandline_check(\@commandlines);
+
+	# reference files
+	my %ref = Ref_files($opts{'refdir'});
+
+	print "Key parameters:
+reference      $opts{refdir}
+minLWR         $opts{minLWR}
+minCov         $opts{minCov}
+support        $opts{support} bootstrap replicates\n\n";
+
+	my $datestring = localtime();
+	my $OUTDIR = $opts{'outdir'};
+	my $PREFIX = $opts{'prefix'};
+	my $workdir = "$OUTDIR/$PREFIX.familyData";
+	system("mkdir -p $workdir") if (! -d $workdir);
+
+	#######################
+	#### CHECK QUERIES ####
+	#######################
+
+	# give each query a temporary ID so that newick- and json-unsafe characters, or
+	# IDs that are also reference tips, cannot break epa-ng or gappa
+	$datestring = localtime();
+	print "[$datestring] reading query sequences..\n";
+	my ($queries, $queryOrder, $tmp2query) = Load_queries($opts{'query'}, $ref{'afa'});
+	print "[$datestring] found ".scalar(@{$queryOrder})." query sequences\n";
+	usage("\n[$datestring] error: no sequences found in $opts{query}\n") if (scalar(@{$queryOrder}) == 0);
+
+	my $queryFaa = "$workdir/$PREFIX.query.faa";
+	my $queryAfa = "$workdir/$PREFIX.query.afa";
+	if (! -f $queryAfa || -z $queryAfa || $opts{'force'} == 1) {
+		my ($faOUT) = Open_FH($queryFaa);
+		foreach my $tmpID (@{$queryOrder}) {
+			print $faOUT ">$tmpID\n$queries->{$tmpID}\n";
+		}
+		close($faOUT);
+
+		###############################
+		#### ALIGN TO THE REFERENCE ####
+		###############################
+
+		$datestring = localtime();
+		print "[$datestring] adding queries to the reference alignment with mafft..\n";
+		# --keeplength leaves the reference alignment columns unchanged, so that queries come out
+		# in the coordinates epa-ng expects
+		my ($failCheck) = system("mafft --quiet --thread $opts{threads} --add $queryFaa --keeplength $ref{afa} > $workdir/$PREFIX.mafft.afa");
+		$datestring = localtime();
+		if ($failCheck != 0) { die "\n\n[$datestring] error: could not execute mafft on commandline, exiting..\n$!\n";}
+		my ($combined) = Fasta_hash_nospace("$workdir/$PREFIX.mafft.afa");
+		my ($afaOUT) = Open_FH($queryAfa);
+		foreach my $tmpID (@{$queryOrder}) {
+			die "\n\n[$datestring] error: mafft did not return an alignment for $tmp2query->{$tmpID}, exiting..\n" if (not exists $combined->{$tmpID});
+			print $afaOUT ">$tmpID\n".uc($combined->{$tmpID})."\n";
+		}
+		close($afaOUT);
+	} else {
+		$datestring = localtime();
+		print "[$datestring] $queryAfa exists, skipping alignment\n";
+	}
+
+	# measure how much of the reference alignment each query covers, and set aside fragments
+	my ($aligned) = Fasta_hash_nospace($queryAfa);
+	my ($refLength) = Alignment_length($ref{'afa'});
+	my (%coverage, @placeable);
+	foreach my $tmpID (@{$queryOrder}) {
+		$datestring = localtime();
+		die "\n\n[$datestring] error: no aligned sequence found for $tmp2query->{$tmpID}, exiting..\n" if (not exists $aligned->{$tmpID});
+		my $seq = $aligned->{$tmpID};
+		die "\n\n[$datestring] error: the aligned length of $tmp2query->{$tmpID} (".length($seq).") differs from the reference alignment ($refLength), exiting..\n" if (length($seq) != $refLength);
+		my $residues = ($seq =~ tr/A-Za-z//);
+		$coverage{$tmpID} = sprintf("%.3f", $residues / $refLength);
+		push @placeable, $tmpID if ($coverage{$tmpID} >= $opts{'minCov'});
+	}
+	$datestring = localtime();
+	print "[$datestring] ".scalar(@placeable)." of ".scalar(@{$queryOrder})." queries cover at least $opts{minCov} of the reference alignment and will be placed\n";
+
+	################################
+	#### PLACE QUERIES WITH EPA ####
+	################################
+
+	my $jplace = "$OUTDIR/$PREFIX.jplace";
+	my %perQuery;
+	if (scalar(@placeable) > 0) {
+		if (! -f $jplace || -z $jplace || $opts{'force'} == 1) {
+			my ($placeOUT) = Open_FH("$workdir/$PREFIX.place.afa");
+			foreach my $tmpID (@placeable) {
+				print $placeOUT ">$tmpID\n$aligned->{$tmpID}\n";
+			}
+			close($placeOUT);
+
+			$datestring = localtime();
+			print "[$datestring] placing queries on the reference tree with epa-ng..\n";
+			system("mkdir -p $workdir/epa");
+			my ($model) = Read_model($ref{'model'});
+			my ($failCheck) = system("epa-ng --redo --threads $opts{threads} --ref-msa $ref{afa} --tree $ref{newick} --query $workdir/$PREFIX.place.afa --model '$model' --outdir $workdir/epa > $workdir/$PREFIX.epa-ng.log 2>&1");
+			$datestring = localtime();
+			if ($failCheck != 0) { die "\n\n[$datestring] error: could not execute epa-ng on commandline, see $workdir/$PREFIX.epa-ng.log, exiting..\n$!\n";}
+
+			# put the original query IDs back into the jplace file
+			Rename_jplace("$workdir/epa/epa_result.jplace", $jplace, $tmp2query);
+		} else {
+			$datestring = localtime();
+			print "[$datestring] $jplace exists, skipping placement\n";
+		}
+
+		#####################################
+		#### ASSIGN FAMILIES WITH GAPPA ####
+		#####################################
+
+		my $perQueryFile = "$workdir/$PREFIX.per_query.tsv";
+		if (! -f $perQueryFile || -z $perQueryFile || $opts{'force'} == 1) {
+			$datestring = localtime();
+			print "[$datestring] assigning families to placements with gappa examine assign..\n";
+			my $outgroup = (-f $ref{'outgroup'} && ! -z $ref{'outgroup'}) ? "--root-outgroup $ref{outgroup}" : "";
+			my ($failCheck) = system("gappa examine assign --jplace-path $jplace --taxon-file $ref{taxonomy} $outgroup --per-query-results --distant-label --threads $opts{threads} --out-dir $workdir --file-prefix $PREFIX. --allow-file-overwriting > $workdir/$PREFIX.gappa.log 2>&1");
+			$datestring = localtime();
+			if ($failCheck != 0) { die "\n\n[$datestring] error: could not execute gappa examine assign on commandline, see $workdir/$PREFIX.gappa.log, exiting..\n$!\n";}
+		} else {
+			$datestring = localtime();
+			print "[$datestring] $perQueryFile exists, skipping assignment\n";
+		}
+		%perQuery = %{Parse_per_query($perQueryFile)};
+
+		if (defined $opts{'graft'}) {
+			$datestring = localtime();
+			print "[$datestring] grafting queries onto the reference tree with gappa examine graft..\n";
+			my ($failCheck) = system("gappa examine graft --jplace-path $jplace --out-dir $workdir --allow-file-overwriting > $workdir/$PREFIX.graft.log 2>&1");
+			$datestring = localtime();
+			if ($failCheck != 0) { die "\n\n[$datestring] error: could not execute gappa examine graft on commandline, see $workdir/$PREFIX.graft.log, exiting..\n$!\n";}
+			system("mv $workdir/$PREFIX.newick $OUTDIR/$PREFIX.placed.newick");
+			print "[$datestring] tree with grafted queries written to $OUTDIR/$PREFIX.placed.newick\n";
+		}
+	}
+
+	##############################
+	#### SUPPORT FOR THE CALL ####
+	##############################
+
+	# two measures beyond the likelihood weight:
+	#  cladeSupport: the weakest branch support on the path from the placement up to the family's
+	#                ancestor, read from the support labels on the reference tree, plus how many
+	#                branches are on that path. These are the branches that would have to collapse
+	#                for the query to fall out of the family
+	#  bootstrap:    the fraction of alignment-site resamples that place the query in the same family
+	my ($tree, $tip2family, $outgroupLabel) = (undef, undef, undef);
+	my (%cladeSupport, %bootstrap);
+	my ($noFamilyLabel) = ($opts{'noFamilyLabel'});
+	if (scalar(@placeable) > 0) {
+		($tip2family, $outgroupLabel) = Parse_taxonomy($ref{'taxonomy'}, $ref{'outgroup'});
+		$tree = Parse_jplace_tree($jplace, $tip2family, $noFamilyLabel, $outgroupLabel);
+		%cladeSupport = %{Clade_support($jplace, $tree)};
+		if ($opts{'support'} > 0) {
+			$datestring = localtime();
+			print "[$datestring] scoring assignments with $opts{support} bootstrap replicates..\n";
+			%bootstrap = %{Bootstrap_support(\%opts, \%ref, $aligned, \@placeable, $tmp2query, $tree, $workdir, $PREFIX)};
+		}
+	}
+
+	#######################
+	#### PRINT RESULTS ####
+	#######################
+
+	$datestring = localtime();
+	print "[$datestring] summarizing family assignments..\n";
+	my ($txtOUT) = Open_FH("$OUTDIR/$PREFIX.family.txt");
+	my $supportHeader = ($opts{'support'} > 0) ? "\tbootstrap" : "";
+	my ($tsvOUT) = Open_FH("$OUTDIR/$PREFIX.family.tsv", "#captainID\tfamilyID\tstatus\tbestFamilyID\tbestLWR\tsecondFamilyID\tsecondLWR\tnoFamilyLWR\toutgroupLWR\tbranchesToFamilyRoot\tweakestBranchSupport${supportHeader}\talignmentCoverage\n");
+	my %statusCount;
+	foreach my $tmpID (@{$queryOrder}) {
+		my $queryID = $tmp2query->{$tmpID};
+		my ($familyID, $status, $bestID, $famLWR, $secondID, $secondLWR, $noFamLWR, $outgroupLWR) = ('unclassified', 'fragment', '.', '.', '.', '.', '.', '.');
+		if (exists $perQuery{$queryID}) {
+			($familyID, $status, $bestID, $famLWR, $secondID, $secondLWR, $noFamLWR, $outgroupLWR) = Call_family($perQuery{$queryID}, $noFamilyLabel, $outgroupLabel, $opts{'minLWR'});
+		} elsif ($coverage{$tmpID} >= $opts{'minCov'}) {
+			$status = 'unplaced';
+		}
+		$statusCount{$status}++;
+		my ($branches, $weakest) = ('.', '.');
+		if (exists $cladeSupport{$queryID} && $status eq 'assigned' && $cladeSupport{$queryID}{'family'} eq $familyID) {
+			($branches, $weakest) = ($cladeSupport{$queryID}{'branches'}, $cladeSupport{$queryID}{'weakest'});
+		}
+		my @support = ();
+		if ($opts{'support'} > 0) {
+			my $value = '.';
+			if (exists $bootstrap{$tmpID} && $status eq 'assigned') {
+				$value = sprintf("%.3f", ($bootstrap{$tmpID}{$familyID} || 0) / $opts{'support'});
+			}
+			push @support, $value;
+		}
+		print $txtOUT "$queryID\t$familyID\n";
+		print $tsvOUT join("\t", $queryID, $familyID, $status, $bestID, $famLWR, $secondID, $secondLWR, $noFamLWR, $outgroupLWR, $branches, $weakest, @support, $coverage{$tmpID})."\n";
+	}
+	close($txtOUT);
+	close($tsvOUT);
+
+	$datestring = localtime();
+	print "[$datestring] results by status: ".join(", ", map { "$_ $statusCount{$_}" } sort keys %statusCount)."\n";
+	print "[$datestring] family assignments written to $OUTDIR/$PREFIX.family.txt and $OUTDIR/$PREFIX.family.tsv\n";
+	print "[$datestring] done\n";
+}
+
+sub Call_family {
+	my ($labels, $noFamilyLabel, $outgroupLabel, $minLWR) = @_;
+	# $labels: taxon label => accumulated LWR, as reported by gappa examine assign.
+	# the taxonomy has one level, the familyID, plus the no-family and outgroup labels.
+	# gappa adds DISTANT for placements on long pendant branches; a query that is not close to
+	# anything in the reference belongs to no family, so its weight is counted as no-family weight
+	my %family;
+	my ($noFamLWR, $outgroupLWR) = (0, 0);
+	foreach my $label (keys %{$labels}) {
+		if ($label eq 'DISTANT' || $label eq $noFamilyLabel) {
+			$noFamLWR += $labels->{$label};
+		} elsif ($label eq $outgroupLabel) {
+			$outgroupLWR += $labels->{$label};
+		} else {
+			$family{$label} = $labels->{$label};
+		}
+	}
+
+	my @ranked = sort { $family{$b} <=> $family{$a} || ncmp($a, $b) } keys %family;
+	my ($bestID, $bestLWR) = (defined $ranked[0]) ? ($ranked[0], $family{$ranked[0]}) : ('.', 0);
+	my ($secondID, $secondLWR) = (defined $ranked[1]) ? ($ranked[1], $family{$ranked[1]}) : ('.', 0);
+
+	my ($familyID, $status) = ('unclassified', 'ambiguous');
+	if ($bestLWR >= $minLWR) {
+		($familyID, $status) = ($bestID, 'assigned');
+	} elsif ($noFamLWR >= $minLWR) {
+		$status = 'no_family';
+	} elsif ($outgroupLWR >= $minLWR) {
+		$status = 'outgroup';
+	}
+	my ($famLWR, $secLWR, $noLWR, $outLWR) = map { sprintf("%.3f", $_) } ($bestLWR, $secondLWR, $noFamLWR, $outgroupLWR);
+	$secLWR = '.' if ($secondID eq '.');
+	return($familyID, $status, $bestID, $famLWR, $secondID, $secLWR, $noLWR, $outLWR);
+}
+
+sub Parse_taxonomy {
+	my ($taxonomyFile, $outgroupFile) = @_;
+	my %tip2family;
+	open(my $IN, '<', $taxonomyFile) or usage("\nError: can't open $taxonomyFile for reading\n");
+	while (my $line = <$IN>) {
+		chomp $line;
+		my ($tip, $label) = split("\t", $line);
+		next if (not defined $label);
+		$tip2family{$tip} = $label;
+	}
+	close($IN);
+	my $outgroupLabel = 'outgroup';
+	if (-f $outgroupFile) {
+		open(my $OG, '<', $outgroupFile) or usage("\nError: can't open $outgroupFile for reading\n");
+		my $firstOutgroup = <$OG>;
+		close($OG);
+		if (defined $firstOutgroup) {
+			chomp $firstOutgroup;
+			$outgroupLabel = $tip2family{$firstOutgroup} if (exists $tip2family{$firstOutgroup});
+		}
+	}
+	return(\%tip2family, $outgroupLabel);
+}
+
+sub Parse_jplace_tree {
+	my ($jplaceFile, $tip2family) = @_;
+	# the tree in a jplace file is the reference tree with {edge} numbers added. Parse it so that,
+	# for any placement edge, we know which family lies below it and can walk up towards the root
+	my ($newick) = Read_jplace_tree($jplaceFile);
+	my ($root, $edge2node) = Parse_newick($newick);
+	Annotate_node($root, $tip2family);
+	my %familyRoot;
+	Find_family_roots($root, \%familyRoot);
+	return({'root' => $root, 'edge2node' => $edge2node, 'familyRoot' => \%familyRoot, 'newick' => $newick});
+}
+
+sub Read_jplace_tree {
+	my ($jplaceFile) = @_;
+	my $datestring = localtime();
+	open(my $IN, '<', $jplaceFile) or usage("\nError: can't open $jplaceFile for reading\n");
+	my $json = join("", <$IN>);
+	close($IN);
+	# scan for the quoted value by hand: the tree string is tens of kilobytes, which overruns
+	# perl's regex recursion limit
+	my $start = index($json, '"tree"');
+	die "\n\n[$datestring] error: could not find a tree in $jplaceFile, exiting..\n" if ($start < 0);
+	$start = index($json, '"', $start + 6);
+	$start = index($json, '"', $start + 1) if (substr($json, $start, 2) eq '":');
+	die "\n\n[$datestring] error: could not find a tree in $jplaceFile, exiting..\n" if ($start < 0);
+	my $newick = "";
+	my $i = $start + 1;
+	while ($i < length($json)) {
+		my $char = substr($json, $i, 1);
+		if ($char eq '\\') {
+			$newick .= substr($json, $i + 1, 1);
+			$i += 2;
+			next;
+		}
+		last if ($char eq '"');
+		$newick .= $char;
+		$i++;
+	}
+	die "\n\n[$datestring] error: the tree in $jplaceFile looks empty, exiting..\n" if ($newick !~ m/\(/);
+	return($newick);
+}
+
+sub Parse_newick {
+	my ($newick) = @_;
+	# nodes carry: children, parent, name (tip name or support label), edge (jplace edge number)
+	my $datestring = localtime();
+	my @chars = split//, $newick;
+	my $i = 0;
+	my %edge2node;
+
+	my $parse_node;
+	$parse_node = sub {
+		my $node = {'children' => [], 'parent' => undef, 'name' => '', 'edge' => undef};
+		if (defined $chars[$i] && $chars[$i] eq '(') {
+			$i++;
+			while (1) {
+				my $child = $parse_node->();
+				$child->{'parent'} = $node;
+				push @{$node->{'children'}}, $child;
+				if (defined $chars[$i] && $chars[$i] eq ',') { $i++; next; }
+				if (defined $chars[$i] && $chars[$i] eq ')') { $i++; last; }
+				die "\n\n[$datestring] error: could not parse the reference tree near character $i, exiting..\n";
+			}
+		}
+		# node label, which is a tip name or an internal support value
+		my $name = '';
+		while (defined $chars[$i] && $chars[$i] !~ m/[,\(\):;\{]/) {
+			$name .= $chars[$i];
+			$i++;
+		}
+		$name =~ s/^\s+|\s+$//g;
+		$name =~ s/^'|'$//g;
+		$node->{'name'} = $name;
+		# branch length, then the jplace edge number, in either order
+		foreach my $pass (1, 2) {
+			if (defined $chars[$i] && $chars[$i] eq ':') {
+				$i++;
+				while (defined $chars[$i] && $chars[$i] !~ m/[,\(\);\{]/) { $i++; }
+			}
+			if (defined $chars[$i] && $chars[$i] eq '{') {
+				$i++;
+				my $edge = '';
+				while (defined $chars[$i] && $chars[$i] ne '}') { $edge .= $chars[$i]; $i++; }
+				$i++;
+				$node->{'edge'} = $edge;
+				$edge2node{$edge} = $node;
+			}
+		}
+		return($node);
+	};
+
+	my $root = $parse_node->();
+	return($root, \%edge2node);
+}
+
+sub Annotate_node {
+	my ($node, $tip2family) = @_;
+	# post-order: count the tips below each node and the families they belong to
+	my %families;
+	my $tips = 0;
+	if (scalar(@{$node->{'children'}}) == 0) {
+		$tips = 1;
+		my $family = (exists $tip2family->{$node->{'name'}}) ? $tip2family->{$node->{'name'}} : '.';
+		$families{$family} = 1;
+	} else {
+		foreach my $child (@{$node->{'children'}}) {
+			Annotate_node($child, $tip2family);
+			$tips += $child->{'tips'};
+			$families{$_} += $child->{'families'}{$_} foreach (keys %{$child->{'families'}});
+		}
+	}
+	$node->{'tips'} = $tips;
+	$node->{'families'} = \%families;
+	return();
+}
+
+sub Find_family_roots {
+	my ($node, $familyRoot) = @_;
+	# the highest node whose descendants are all one family is that family's root. A family that is
+	# not monophyletic on the reference tree has several such nodes; keep the largest
+	my @families = keys %{$node->{'families'}};
+	if (scalar(@families) == 1 && $families[0] ne '.') {
+		my $family = $families[0];
+		if (!exists($familyRoot->{$family}) || $familyRoot->{$family}{'tips'} < $node->{'tips'}) {
+			$familyRoot->{$family} = $node;
+		}
+		return();
+	}
+	Find_family_roots($_, $familyRoot) foreach (@{$node->{'children'}});
+	return();
+}
+
+sub Clade_support {
+	my ($jplaceFile, $tree) = @_;
+	# for each query, walk from its best placement up to the root of the family it was placed in,
+	# and report how many branches are on that path and the weakest support among them. These are
+	# the branches that would have to collapse for the query to leave the family
+	my ($placements) = Parse_jplace_placements($jplaceFile);
+	my %support;
+	foreach my $name (keys %{$placements}) {
+		my $edge = $placements->{$name}{'edge'};
+		next if (not exists $tree->{'edge2node'}{$edge});
+		my $node = $tree->{'edge2node'}{$edge};
+		my ($family) = Node_family($node);
+		next if ($family eq '.' || $family eq 'mixed');
+		next if (not exists $tree->{'familyRoot'}{$family});
+		my $familyRoot = $tree->{'familyRoot'}{$family};
+		my ($branches, $weakest, $weakestKey) = (0, '.', undef);
+		my $walk = $node;
+		while (defined $walk) {
+			if (scalar(@{$walk->{'children'}}) > 0) {
+				$branches++;
+				my ($key) = Support_key($walk->{'name'});
+				if (defined $key && (!defined($weakestKey) || $key < $weakestKey)) {
+					($weakest, $weakestKey) = ($walk->{'name'}, $key);
+				}
+			}
+			last if ($walk == $familyRoot);
+			$walk = $walk->{'parent'};
+		}
+		$support{$name} = {'family' => $family, 'branches' => $branches, 'weakest' => $weakest};
+	}
+	return(\%support);
+}
+
+sub Support_key {
+	my ($label) = @_;
+	# IQ-TREE writes SH-aLRT support (%) / ultrafast bootstrap support (%) at each internal node;
+	# rank on the ultrafast bootstrap first, since that is the more conservative of the two
+	return(undef) if (!defined($label) || $label !~ m/\d/);
+	my @values = ($label =~ m/([\d\.]+)/g);
+	return(undef) if (scalar(@values) == 0);
+	return($values[1] + ($values[0] / 1000)) if (scalar(@values) > 1);
+	return($values[0]);
+}
+
+sub Node_family {
+	my ($node) = @_;
+	my @families = keys %{$node->{'families'}};
+	return($families[0]) if (scalar(@families) == 1);
+	return('mixed');
+}
+
+sub Parse_jplace_placements {
+	my ($jplaceFile) = @_;
+	# the single best placement of each query, without pulling in a JSON parser. Each placement is
+	# {"p":[[edge, likelihood, LWR, distal, pendant], ...], "n":["queryID"]}
+	my $datestring = localtime();
+	open(my $IN, '<', $jplaceFile) or usage("\nError: can't open $jplaceFile for reading\n");
+	my $json = join("", <$IN>);
+	close($IN);
+	$json =~ m/"fields"\s*:\s*\[(.*?)\]/s or die "\n\n[$datestring] error: could not find the fields in $jplaceFile, exiting..\n";
+	my @fields = ($1 =~ m/"([^"]+)"/g);
+	my %index;
+	$index{$fields[$_]} = $_ foreach (0 .. $#fields);
+	die "\n\n[$datestring] error: $jplaceFile has no edge_num or like_weight_ratio field, exiting..\n" if (!exists($index{'edge_num'}) || !exists($index{'like_weight_ratio'}));
+
+	my %best;
+	while ($json =~ m/"p"\s*:\s*\[((?:\s*\[[^\]]*\]\s*,?)+)\s*\]\s*,\s*"n(?:m)?"\s*:\s*\[([^\]]*)\]/gs) {
+		my ($rows, $nameBlock) = ($1, $2);
+		my ($bestEdge, $bestLWR);
+		foreach my $row ($rows =~ m/\[([^\[\]]*)\]/g) {
+			my @values = split/\s*,\s*/, $row;
+			next if (scalar(@values) <= $index{'like_weight_ratio'});
+			my $lwr = $values[$index{'like_weight_ratio'}];
+			if (!defined($bestLWR) || $lwr > $bestLWR) {
+				($bestLWR, $bestEdge) = ($lwr, $values[$index{'edge_num'}]);
+			}
+		}
+		next if (not defined $bestEdge);
+		$bestEdge =~ s/\s//g;
+		foreach my $queryName ($nameBlock =~ m/"((?:[^"\\]|\\.)*)"/g) {
+			$queryName =~ s/\\"/"/g;
+			$queryName =~ s/\\\\/\\/g;
+			$best{$queryName} = {'edge' => $bestEdge, 'lwr' => $bestLWR};
+		}
+	}
+	die "\n\n[$datestring] error: could not parse any placements from $jplaceFile, exiting..\n" if (scalar(keys %best) == 0);
+	return(\%best);
+}
+
+sub Bootstrap_support {
+	my ($opts, $ref, $aligned, $placeable, $tmp2query, $tree, $workdir, $PREFIX) = @_;
+	# resample the columns of the reference alignment and of the queries together, place again,
+	# and count how often each query lands in each family. This is the placement equivalent of a
+	# bootstrap value: it asks how much the assignment depends on which alignment columns were used
+	my $datestring = localtime();
+	my $bootDir = "$workdir/bootstrap";
+	system("mkdir -p $bootDir");
+	my ($refSeqs, $refOrder) = Read_fasta_ordered($ref->{'afa'});
+	my $length = length($refSeqs->{$refOrder->[0]});
+	my %counts;
+	my $model = Read_model($ref->{'model'});
+
+	foreach my $replicate (1 .. $opts->{'support'}) {
+		my @columns = map { int(rand($length)) } (1 .. $length);
+		my ($refOUT) = Open_FH("$bootDir/ref.afa");
+		foreach my $seqID (@{$refOrder}) {
+			print $refOUT ">$seqID\n".join("", map { substr($refSeqs->{$seqID}, $_, 1) } @columns)."\n";
+		}
+		close($refOUT);
+		my ($queryOUT) = Open_FH("$bootDir/query.afa");
+		foreach my $tmpID (@{$placeable}) {
+			print $queryOUT ">$tmpID\n".join("", map { substr($aligned->{$tmpID}, $_, 1) } @columns)."\n";
+		}
+		close($queryOUT);
+
+		my ($failCheck) = system("epa-ng --redo --threads $opts->{threads} --ref-msa $bootDir/ref.afa --tree $ref->{newick} --query $bootDir/query.afa --model '$model' --outdir $bootDir > $bootDir/epa-ng.log 2>&1");
+		$datestring = localtime();
+		if ($failCheck != 0) { die "\n\n[$datestring] error: could not execute epa-ng for bootstrap replicate $replicate, see $bootDir/epa-ng.log, exiting..\n$!\n";}
+
+		my ($placements) = Parse_jplace_placements("$bootDir/epa_result.jplace");
+		foreach my $tmpID (@{$placeable}) {
+			next if (not exists $placements->{$tmpID});
+			my $edge = $placements->{$tmpID}{'edge'};
+			next if (not exists $tree->{'edge2node'}{$edge});
+			my ($family) = Node_family($tree->{'edge2node'}{$edge});
+			$counts{$tmpID}{$family}++;
+		}
+		if ($replicate % 10 == 0) {
+			$datestring = localtime();
+			print "[$datestring] bootstrap replicate $replicate of $opts->{support}\n";
+		}
+	}
+	return(\%counts);
+}
+
+sub Read_fasta_ordered {
+	my ($file) = @_;
+	my (%seqs, @order, $header);
+	open(my $IN, '<', $file) or usage("\nError: can't open $file for reading\n");
+	while (my $line = <$IN>) {
+		chomp $line;
+		next if ($line =~ m/^\s*$/);
+		if ($line =~ m/^>(\S+)/) {
+			$header = $1;
+			push @order, $header;
+			$seqs{$header} = "";
+		} else {
+			$line =~ s/\s//g;
+			$seqs{$header} .= $line;
+		}
+	}
+	return(\%seqs, \@order);
+}
+
+sub Parse_per_query {
+	my ($file) = @_;
+	my %perQuery;
+	open(my $IN, '<', $file) or usage("\nError: can't open $file for reading\n");
+	while (my $line = <$IN>) {
+		chomp $line;
+		next if ($line =~ m/^name\t/);
+		# name, LWR, fract, aLWR, afract, taxopath
+		my ($name, $LWR, $fract, $aLWR, $afract, $taxopath) = split("\t", $line);
+		next if (not defined $taxopath);
+		$taxopath =~ s/;+$//;
+		$perQuery{$name}{$taxopath} = $aLWR;
+	}
+	return(\%perQuery);
+}
+
+sub Rename_jplace {
+	my ($in, $out, $tmp2query) = @_;
+	open(my $IN, '<', $in) or usage("\nError: can't open $in for reading\n");
+	my ($OUT) = Open_FH($out);
+	while (my $line = <$IN>) {
+		$line =~ s/"(sfQuery\d+)"/exists $tmp2query->{$1} ? '"'.Json_escape($tmp2query->{$1}).'"' : "\"$1\""/ge;
+		print $OUT $line;
+	}
+	close($OUT);
+}
+
+sub Json_escape {
+	my ($string) = @_;
+	$string =~ s/\\/\\\\/g;
+	$string =~ s/"/\\"/g;
+	return($string);
+}
+
+sub Read_model {
+	my ($modelFile) = @_;
+	open(my $IN, '<', $modelFile) or usage("\nError: can't open $modelFile for reading\n");
+	my $model = <$IN>;
+	chomp $model;
+	$model =~ s/,.*$//; # drop a raxml-ng partition name, if present
+	return($model);
+}
+
+sub Alignment_length {
+	my ($afa) = @_;
+	my ($seqs) = Fasta_hash_nospace($afa);
+	my ($first) = keys %{$seqs};
+	return(length($seqs->{$first}));
+}
+
+sub Load_queries {
+	my ($queryFile, $refAfa) = @_;
+	my $datestring = localtime();
+	my ($refs) = Fasta_hash_nospace($refAfa);
+	my (%queries, @order, %tmp2query, %seen);
+	my $count = 0;
+	open(my $IN, '<', $queryFile) or usage("\nError: can't open $queryFile for reading\n");
+	my $tmpID;
+	while (my $line = <$IN>) {
+		chomp $line;
+		$line =~ s/\r$//;
+		next if ($line =~ m/^\s*$/);
+		if ($line =~ m/^>(\S+)/) {
+			my $queryID = $1;
+			die "\n\n[$datestring] error: the query ID $queryID appears more than once in $queryFile, exiting..\n" if (exists $seen{$queryID});
+			die "\n\n[$datestring] error: the query ID $queryID is also the name of a reference sequence, please rename it, exiting..\n" if (exists $refs->{$queryID});
+			$seen{$queryID} = 1;
+			$count++;
+			$tmpID = "sfQuery$count";
+			$tmp2query{$tmpID} = $queryID;
+			push @order, $tmpID;
+			$queries{$tmpID} = "";
+		} else {
+			die "\n\n[$datestring] error: $queryFile does not look like a FASTA file, exiting..\n" if (not defined $tmpID);
+			$line =~ s/[\s\*\-\.]//g; # drop whitespace, stop codons and gaps
+			$queries{$tmpID} .= uc($line);
+		}
+	}
+	foreach my $id (@order) {
+		die "\n\n[$datestring] error: the query $tmp2query{$id} has no sequence, exiting..\n" if ($queries{$id} eq "");
+	}
+	return(\%queries, \@order, \%tmp2query);
+}
+
+sub Ref_files {
+	my ($refdir) = @_;
+	my $datestring = localtime();
+	my %ref = (
+		'afa'      => "$refdir/captainRefs.afa",
+		'newick'   => "$refdir/captainRefs.newick",
+		'model'    => "$refdir/captainRefs.model",
+		'taxonomy' => "$refdir/captainRefs.taxonomy.tsv",
+		'outgroup' => "$refdir/captainRefs.outgroup.txt",
+	);
+	foreach my $type ('afa', 'newick', 'model', 'taxonomy') {
+		usage("\n[$datestring] error: the reference file $ref{$type} does not exist (build it with aux/buildFamilyRefs.pl)\n") if (! -f $ref{$type});
+	}
+	return(%ref);
+}
+
+sub Opts_check {
+	my ($opts) = @_;
+	usage() if (exists $opts->{'h'});
+	usage("\nError: no arguments provided\n") if (scalar keys %{$opts} == 0);
+	usage("\nError: please provide a file to --query\n") if (not defined $opts->{'query'});
+	usage("\nError: the file provided to --query does not exist\n") if (! -f $opts->{'query'});
+	usage("\nError: please provide a string to --prefix\n") if (not defined $opts->{'prefix'});
+	usage("\nError: please provide a directory to --outdir\n") if (not defined $opts->{'outdir'});
+	usage("\nError: the directory provided to --outdir does not exist\n") if (! -d $opts->{'outdir'});
+	if (not defined $opts->{'refdir'}) {
+		my ($scriptName, $scriptDir) = fileparse(abs_path($0));
+		$opts->{'refdir'} = abs_path("$scriptDir/../db/captainRefs");
+	}
+	usage("\nError: the directory provided to --refdir does not exist\n") if (! -d $opts->{'refdir'});
+	if (not defined $opts->{'minLWR'}) {
+		$opts->{'minLWR'} = 0.9;
+	} elsif ($opts->{'minLWR'} <= 0 || $opts->{'minLWR'} > 1) {
+		usage("\nError: --minLWR must be greater than 0 and at most 1\n");
+	}
+	$opts->{'noFamilyLabel'} = 'no_family' if (not defined $opts->{'noFamilyLabel'});
+	if (not defined $opts->{'support'}) {
+		$opts->{'support'} = 100;
+	} elsif ($opts->{'support'} < 0) {
+		usage("\nError: --support must be 0 or a positive integer\n");
+	}
+	if (not defined $opts->{'minCov'}) {
+		$opts->{'minCov'} = 0.2;
+	} elsif ($opts->{'minCov'} < 0 || $opts->{'minCov'} > 1) {
+		usage("\nError: --minCov must be between 0 and 1\n");
+	}
+	if (not defined $opts->{'threads'}) {
+		$opts->{'threads'} = 6;
+	} elsif ($opts->{'threads'} !~ m/^\d+$/) {
+		usage("\nError: the argument for --threads must be an integer\n");
+	}
+	if (not defined $opts->{'force'}) {
+		$opts->{'force'} = 0;
+	}
+}

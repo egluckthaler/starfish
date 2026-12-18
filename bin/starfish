@@ -42,6 +42,7 @@ Additional commands:
    genome-viz         visualize elements and sites in a genome with circos.
    sim                calculate k-mer similarity between captains or elements.
    group              group captains or elements into families based on k-mers.
+   family             assign captains to families by phylogenetic placement.
    extend             extend downstream element boundary using BLASTn alignments.
    coverage           map short reads to a reference element library.
    augment            de novo gene annotation with metaeuk and a profile database.
@@ -140,6 +141,10 @@ main: {
 		usage("\n[$datestring] error: the \'format-ncbi\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/format-ncbi");
 		print "[$datestring] executing command: starfish format-ncbi $ARGS\n";
 		exit run_command("perl -I $starfishLIB $starfishDIR/main/format-ncbi $ARGS");
+	} elsif ($COMMAND eq 'family') {
+		usage("\n[$datestring] error: the \'family\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/family");
+		print "[$datestring] executing command: starfish family $ARGS\n";
+		exit run_command("perl -I $starfishLIB $starfishDIR/main/family $ARGS");
 	} elsif ($COMMAND eq 'annotate') {
 		usage("\n[$datestring] error: the \'annotate\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/annotate");
 		print "[$datestring] executing command: starfish annotate $ARGS\n";
@@ -183,6 +188,6 @@ sub Opts_check {
 	my ($COMMAND) = @_;
 	usage() if (not defined $COMMAND);
 	usage() if ($COMMAND =~ m/^help$|^-h$|^--help$/);
-	usage("\nError: please specify a valid command\n") if ($COMMAND !~ m/^version$|^sim$|^group$|^dereplicate$|^flank$|^extend$|^summarize$|^insert$|^cargo$|^pair-viz$|^locus-viz$|^coverage$|^genome-viz$|^format$|^format-ncbi$|^annotate$|^consolidate$|^sketch$|^augment$|^dereplicate-hood$/);
+	usage("\nError: please specify a valid command\n") if ($COMMAND !~ m/^version$|^sim$|^group$|^dereplicate$|^flank$|^extend$|^summarize$|^insert$|^cargo$|^pair-viz$|^locus-viz$|^coverage$|^genome-viz$|^format$|^format-ncbi$|^annotate$|^family$|^consolidate$|^sketch$|^augment$|^dereplicate-hood$/);
 }
 
