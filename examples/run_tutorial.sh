@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # Runs every step of the starfish Step-by-step tutorial
-# (https://github.com/egluckthaler/starfish/wiki/Step-by-step-tutorial)
+# (docs/tutorial.md)
 # on the example data in this directory, then checks that the results match
 # the expected output. Exits non-zero if any step fails or any check fails.
 
