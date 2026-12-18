@@ -94,7 +94,8 @@ output files:
 <prefix>.cargotype.pairs.tsv     every pair of compared elements within a group,
                                  in both directions, including pairs with no
                                  alignment: idA, idB, groupID, ident, covA,
-                                 covB, alnlen, lenA, lenB, region. ident and
+                                 covB, alnlen, lenA, lenB, region. alnlen is
+                                 the number of covered bases of idA. ident and
                                  coverage are fractions between 0 and 1.
 <prefix>.cargotype.elements.tsv  every element with a captain, with its
                                  status ('compared' or 'failed'), the reason
@@ -371,6 +372,14 @@ sub Align_all_pairs_by_group {
 			exit(1);
 		}
 
+		# coordinates of the nested elements masked in each cargo, so that masked bases
+		# can be left out of coverage and identity
+		# structured: {elementID} = [[begin, end], ..]
+		my %masked;
+		foreach my $elementID (keys %{$group2element->{$groupID}}) {
+			$masked{$elementID} = Masked_intervals($group2element->{$groupID}->{$elementID});
+		}
+
 		# gather all alignments per ordered pair of sequences; the nucmer reference is idA, the query idB
 		# structured: {idA}{idB} = [[score, beginA, endA, beginB, endB, lengthA, identity], ..]
 		my %alignments;
@@ -386,7 +395,7 @@ sub Align_all_pairs_by_group {
 
 		foreach my $idA (keys %alignments) {
 			foreach my $idB (keys %{$alignments{$idA}}) {
-				my ($ident, $alnLen, $coveredA, $coveredB) = Stitch_alignments($alignments{$idA}{$idB}, $group2element->{$groupID}->{$idA}, $group2element->{$groupID}->{$idB});
+				my ($ident, $alnLen, $coveredA, $coveredB) = Union_measurements($alignments{$idA}{$idB}, $masked{$idA}, $masked{$idB});
 				my $covA = $coveredA / Unmasked_length($group2element->{$groupID}->{$idA});
 				my $covB = $coveredB / Unmasked_length($group2element->{$groupID}->{$idB});
 				$covA = 1 if ($covA > 1);
@@ -398,37 +407,81 @@ sub Align_all_pairs_by_group {
 	return(\%pairwise);
 }
 
-sub Stitch_alignments {
-	my ($alignmentsRef, $sequenceA, $sequenceB) = @_;
-	my (@acceptedA, @acceptedB);
-	my ($identSum, $alnLen, $coveredA, $coveredB) = (0, 0, 0, 0);
+sub Union_measurements {
+	my ($alignmentsRef, $maskedA, $maskedB) = @_;
 
-	# greedily accept the best alignments, skipping any that overlap an accepted
-	# alignment in either sequence, so that no base is ever counted twice.
-	# alignments on both strands are considered together, so that an inverted
-	# stretch of cargo still counts towards coverage
-	foreach my $alignment (sort {$b->[0] <=> $a->[0]} @{$alignmentsRef}) {
+	# coverage is the union of all aligned positions, so that a stretch of cargo matching
+	# more than one place in the other element still counts once, and only once. identity
+	# is taken per base: each covered base takes the identity of the best alignment covering
+	# it, and the mean is weighted by how many bases each identity accounts for.
+	# alignments on both strands are considered together, so that an inverted stretch of
+	# cargo still counts. masked bases (nested elements) never count towards either.
+	my (@intervalsA, @intervalsB);
+	foreach my $alignment (@{$alignmentsRef}) {
 		my ($score, $beginA, $endA, $beginB, $endB, $lengthA, $identity) = @{$alignment};
-		next if (Overlaps_any($beginA, $endA, \@acceptedA));
-		next if (Overlaps_any($beginB, $endB, \@acceptedB));
-		push @acceptedA, [$beginA, $endA];
-		push @acceptedB, [$beginB, $endB];
-		$identSum += $lengthA * $identity / 100;
-		$alnLen += $lengthA;
-		# masked bases (nested elements) never count as covered
-		$coveredA += Unmasked_length(substr($sequenceA, $beginA - 1, $endA - $beginA + 1));
-		$coveredB += Unmasked_length(substr($sequenceB, $beginB - 1, $endB - $beginB + 1));
+		push @intervalsA, [$beginA, $endA, $identity];
+		push @intervalsB, [$beginB, $endB, $identity];
 	}
-	my $ident = ($alnLen > 0) ? $identSum / $alnLen : 0;
-	return($ident, $alnLen, $coveredA, $coveredB);
+	my ($identSumA, $coveredA) = Union_identity(\@intervalsA, $maskedA);
+	my ($identSumB, $coveredB) = Union_identity(\@intervalsB, $maskedB);
+
+	# one identity for the pair, weighted across the covered bases of both elements
+	my $ident = (($coveredA + $coveredB) > 0) ? ($identSumA + $identSumB) / ($coveredA + $coveredB) : 0;
+	return($ident, $coveredA, $coveredA, $coveredB);
 }
 
-sub Overlaps_any {
-	my ($begin, $end, $accepted) = @_;
-	foreach my $interval (@{$accepted}) {
-		return(1) if (($begin <= $interval->[1]) && ($end >= $interval->[0]));
+sub Union_identity {
+	my ($intervalsRef, $maskedRef) = @_;
+
+	# sweep across the sequence, keeping track of which alignments are open at each position
+	my @events;
+	foreach my $interval (@{$intervalsRef}) {
+		my ($begin, $end, $identity) = @{$interval};
+		push @events, [$begin, 1, $identity];
+		push @events, [$end + 1, -1, $identity];
 	}
-	return(0);
+	@events = sort {$a->[0] <=> $b->[0]} @events;
+
+	my (%open, $identSum, $covered, $previous);
+	($identSum, $covered) = (0, 0);
+	foreach my $event (@events) {
+		my ($position, $change, $identity) = @{$event};
+		if ((defined $previous) && ($position > $previous) && (scalar keys %open > 0)) {
+			# the best identity among the alignments open across this stretch
+			my ($best) = sort {$b <=> $a} keys %open;
+			my ($unmasked) = Unmasked_span($previous, $position - 1, $maskedRef);
+			$identSum += $best * $unmasked / 100;
+			$covered += $unmasked;
+		}
+		$open{$identity} += $change;
+		delete $open{$identity} if ($open{$identity} == 0);
+		$previous = $position;
+	}
+	return($identSum, $covered);
+}
+
+sub Unmasked_span {
+	my ($begin, $end, $maskedRef) = @_;
+	my $length = $end - $begin + 1;
+	foreach my $interval (@{$maskedRef}) {
+		my ($maskBegin, $maskEnd) = @{$interval};
+		next if (($maskEnd < $begin) || ($maskBegin > $end));
+		my $overlapBegin = ($maskBegin > $begin) ? $maskBegin : $begin;
+		my $overlapEnd = ($maskEnd < $end) ? $maskEnd : $end;
+		$length -= $overlapEnd - $overlapBegin + 1;
+	}
+	$length = 0 if ($length < 0);
+	return($length);
+}
+
+sub Masked_intervals {
+	my ($sequence) = @_;
+	my @masked;
+	while ($sequence =~ m/([Nn]+)/g) {
+		my $end = pos($sequence);
+		push @masked, [$end - length($1) + 1, $end];
+	}
+	return(\@masked);
 }
 
 sub Unmasked_length {
