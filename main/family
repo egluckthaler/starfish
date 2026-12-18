@@ -269,7 +269,7 @@ support        $opts{support} bootstrap replicates\n\n";
 	my %statusCount;
 	foreach my $tmpID (@{$queryOrder}) {
 		my $queryID = $tmp2query->{$tmpID};
-		my ($familyID, $status, $bestID, $famLWR, $secondID, $secondLWR, $noFamLWR, $outgroupLWR) = ('unclassified', 'fragment', '.', '.', '.', '.', '.', '.');
+		my ($familyID, $status, $bestID, $famLWR, $secondID, $secondLWR, $noFamLWR, $outgroupLWR) = ('unassigned', 'fragment', '.', '.', '.', '.', '.', '.');
 		if (exists $perQuery{$queryID}) {
 			($familyID, $status, $bestID, $famLWR, $secondID, $secondLWR, $noFamLWR, $outgroupLWR) = Call_family($perQuery{$queryID}, $noFamilyLabel, $outgroupLabel, $opts{'minLWR'});
 		} elsif ($coverage{$tmpID} >= $opts{'minCov'}) {
@@ -322,7 +322,7 @@ sub Call_family {
 	my ($bestID, $bestLWR) = (defined $ranked[0]) ? ($ranked[0], $family{$ranked[0]}) : ('.', 0);
 	my ($secondID, $secondLWR) = (defined $ranked[1]) ? ($ranked[1], $family{$ranked[1]}) : ('.', 0);
 
-	my ($familyID, $status) = ('unclassified', 'ambiguous');
+	my ($familyID, $status) = ('unassigned', 'ambiguous');
 	if ($bestLWR >= $minLWR) {
 		($familyID, $status) = ($bestID, 'assigned');
 	} elsif ($noFamLWR >= $minLWR) {

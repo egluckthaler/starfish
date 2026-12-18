@@ -212,7 +212,7 @@ sub Parse_region_sequence {
 					$familyID = $id2family->{$captainID};
 				}
 
-				my ($status, $reason, $sequence) = ('fail', '.', undef);
+				my ($status, $reason, $sequence) = ('failed', '.', undef);
 				if (not exists $id2sequence->{$contigID}) {
 					$reason = 'no_contig_sequence';
 				} elsif ($familyID eq 'unassigned') {
