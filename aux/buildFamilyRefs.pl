@@ -152,19 +152,14 @@ main: {
 	$logLikelihood = '' if (not defined $logLikelihood);
 	chomp $logLikelihood;
 
-	#######################################
-	#### ALIGNMENT AND PLACEMENT HMM ####
-	#######################################
+	###############################
+	#### REFERENCE ALIGNMENT ####
+	###############################
 
+	# starfish family adds queries to this alignment with mafft --add --keeplength
 	$datestring = localtime();
-	print "[$datestring] writing the reference alignment and building the placement HMM..\n";
+	print "[$datestring] writing the reference alignment..\n";
 	system("cp $evalDir/input.afa $OUTDIR/captainRefs.afa");
-	# --hand with an all-'x' RF line makes every alignment column a match state, so hmmalign
-	# returns queries in the reference alignment's columns
-	Print_stockholm("$evalDir/captainRefs.sto", $msa, $msaOrder, 1);
-	($failCheck) = system("hmmbuild --hand --amino -n captainRefsAlign $OUTDIR/captainRefs.align.hmm $evalDir/captainRefs.sto > $evalDir/hmmbuild.log 2>&1");
-	$datestring = localtime();
-	if ($failCheck != 0) { die "\n\n[$datestring] error: could not execute hmmbuild on commandline, see $evalDir/hmmbuild.log, exiting..\n$!\n";}
 
 	#######################
 	#### TAXONOMY FILES ####
@@ -194,8 +189,8 @@ main: {
 	# built without --hand so that hmmbuild picks consensus columns, as it would for any alignment
 	$datestring = localtime();
 	print "[$datestring] building the captain HMM for starfish annotate..\n";
-	Print_stockholm("$evalDir/captainAnnotate.sto", $msa, [grep { !exists $isOutgroup{$_} } @{$msaOrder}], 0);
-	($failCheck) = system("hmmbuild --amino -n captainRefs $OUTDIR/captainRefs_1028.hmm $evalDir/captainAnnotate.sto >> $evalDir/hmmbuild.log 2>&1");
+	Print_stockholm("$evalDir/captainAnnotate.sto", $msa, [grep { !exists $isOutgroup{$_} } @{$msaOrder}]);
+	($failCheck) = system("hmmbuild --amino -n captainRefs $OUTDIR/captainRefs_1028.hmm $evalDir/captainAnnotate.sto > $evalDir/hmmbuild.log 2>&1");
 	$datestring = localtime();
 	if ($failCheck != 0) { die "\n\n[$datestring] error: could not execute hmmbuild for the annotation HMM, see $evalDir/hmmbuild.log, exiting..\n$!\n";}
 
@@ -224,7 +219,6 @@ Built with aux/buildFamilyRefs.pl on $datestring.
 | captainRefs.afa | reference alignment, ".scalar(@{$msaOrder})." sequences x ".(keys %lengths)[0]." columns, outgroup included |
 | captainRefs.newick | reference tree, branch lengths re-optimized with raxml-ng --evaluate |
 | captainRefs.model | substitution model for epa-ng, parameters spelled out |
-| captainRefs.align.hmm | HMM of the whole alignment, every column a match state; used only to align queries to the reference |
 | captainRefs.taxonomy.tsv | gappa taxon file: one familyID per reference, '$opts{noFamilyLabel}' for references in no family |
 | captainRefs.outgroup.txt | outgroup sequence(s) |
 
@@ -268,9 +262,9 @@ sub Explicit_model {
 }
 
 sub Print_stockholm {
-	my ($file, $msa, $order, $addRF) = @_;
+	my ($file, $msa, $order) = @_;
 	my $width = 0;
-	foreach my $seqID (@{$order}, '#=GC RF') {
+	foreach my $seqID (@{$order}) {
 		$width = length($seqID) if (length($seqID) > $width);
 	}
 	$width += 2;
@@ -279,7 +273,6 @@ sub Print_stockholm {
 	foreach my $seqID (@{$order}) {
 		printf $OUT "%-${width}s%s\n", $seqID, $msa->{$seqID};
 	}
-	printf $OUT "%-${width}s%s\n", '#=GC RF', 'x' x length($msa->{$order->[0]}) if ($addRF == 1);
 	print $OUT "//\n";
 	close($OUT);
 }

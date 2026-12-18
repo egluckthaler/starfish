@@ -1,6 +1,6 @@
 # Captain reference set
 
-Built with aux/buildFamilyRefs.pl on Thu Dec 17 21:16:02 2026.
+Built with aux/buildFamilyRefs.pl on Fri Dec 18 02:55:11 2026.
 
 | File | Contents |
 | --- | --- |
@@ -9,7 +9,6 @@ Built with aux/buildFamilyRefs.pl on Thu Dec 17 21:16:02 2026.
 | captainRefs.afa | reference alignment, 1029 sequences x 692 columns, outgroup included |
 | captainRefs.newick | reference tree, branch lengths re-optimized with raxml-ng --evaluate |
 | captainRefs.model | substitution model for epa-ng, parameters spelled out |
-| captainRefs.align.hmm | HMM of the whole alignment, every column a match state; used only to align queries to the reference |
 | captainRefs.taxonomy.tsv | gappa taxon file: one familyID per reference, 'no_family' for references in no family |
 | captainRefs.outgroup.txt | outgroup sequence(s) |
 

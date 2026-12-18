@@ -26,8 +26,6 @@ Required:
 Required, with defaults:
 -r, --refdir      DIR    directory with the captain reference set.
                          (default: <starfish>\/db\/captainRefs)
--a, --aligner     STR    aligner for adding queries to the reference alignment.
-                         'hmmalign' or 'mafft' (default: hmmalign)
 -l, --minLWR      FLT    minimum likelihood weight needed to call a family.
                          (default: 0.9)
 -c, --minCov      FLT    minimum fraction of reference alignment columns a
@@ -64,7 +62,6 @@ main: {
 		'prefix|x=s',
 		'outdir|o=s',
 		'refdir|r=s',
-		'aligner|a=s',
 		'minLWR|minlwr|l=f',
 		'minCov|mincov|c=f',
 		'support|s=i',
@@ -77,12 +74,7 @@ main: {
 	Opts_check(\%opts);
 
 	# check dependencies
-	my @commandlines = ("epa-ng", "gappa");
-	if ($opts{'aligner'} eq 'hmmalign') {
-		push @commandlines, ("hmmalign", "esl-alimask", "esl-reformat");
-	} else {
-		push @commandlines, "mafft";
-	}
+	my @commandlines = ("mafft", "epa-ng", "gappa");
 	Commandline_check(\@commandlines);
 
 	# reference files
@@ -90,7 +82,6 @@ main: {
 
 	print "Key parameters:
 reference      $opts{refdir}
-aligner        $opts{aligner}
 minLWR         $opts{minLWR}
 minCov         $opts{minCov}
 support        $opts{support} bootstrap replicates\n\n";
@@ -127,28 +118,19 @@ support        $opts{support} bootstrap replicates\n\n";
 		###############################
 
 		$datestring = localtime();
-		print "[$datestring] aligning queries to the reference alignment with $opts{aligner}..\n";
-		if ($opts{'aligner'} eq 'hmmalign') {
-			# the reference HMM was built with hmmbuild --hand, so every reference column is a match state;
-			# removing insert columns leaves the queries in reference alignment coordinates
-			my ($failCheck) = system("hmmalign --amino --outformat Stockholm -o $workdir/$PREFIX.query.sto $ref{hmm} $queryFaa");
-			$datestring = localtime();
-			if ($failCheck != 0) { die "\n\n[$datestring] error: could not execute hmmalign on commandline, exiting..\n$!\n";}
-			($failCheck) = system("esl-alimask --rf-is-mask $workdir/$PREFIX.query.sto 2>/dev/null | esl-reformat afa - > $queryAfa");
-			if ($failCheck != 0) { die "\n\n[$datestring] error: could not execute esl-alimask or esl-reformat on commandline, exiting..\n$!\n";}
-		} else {
-			# --keeplength keeps the reference alignment columns unchanged
-			my ($failCheck) = system("mafft --quiet --thread $opts{threads} --add $queryFaa --keeplength $ref{afa} > $workdir/$PREFIX.mafft.afa");
-			$datestring = localtime();
-			if ($failCheck != 0) { die "\n\n[$datestring] error: could not execute mafft on commandline, exiting..\n$!\n";}
-			my ($combined) = Fasta_hash_nospace("$workdir/$PREFIX.mafft.afa");
-			my ($afaOUT) = Open_FH($queryAfa);
-			foreach my $tmpID (@{$queryOrder}) {
-				die "\n\n[$datestring] error: mafft did not return an alignment for $tmp2query->{$tmpID}, exiting..\n" if (not exists $combined->{$tmpID});
-				print $afaOUT ">$tmpID\n".uc($combined->{$tmpID})."\n";
-			}
-			close($afaOUT);
+		print "[$datestring] adding queries to the reference alignment with mafft..\n";
+		# --keeplength leaves the reference alignment columns unchanged, so that queries come out
+		# in the coordinates epa-ng expects
+		my ($failCheck) = system("mafft --quiet --thread $opts{threads} --add $queryFaa --keeplength $ref{afa} > $workdir/$PREFIX.mafft.afa");
+		$datestring = localtime();
+		if ($failCheck != 0) { die "\n\n[$datestring] error: could not execute mafft on commandline, exiting..\n$!\n";}
+		my ($combined) = Fasta_hash_nospace("$workdir/$PREFIX.mafft.afa");
+		my ($afaOUT) = Open_FH($queryAfa);
+		foreach my $tmpID (@{$queryOrder}) {
+			die "\n\n[$datestring] error: mafft did not return an alignment for $tmp2query->{$tmpID}, exiting..\n" if (not exists $combined->{$tmpID});
+			print $afaOUT ">$tmpID\n".uc($combined->{$tmpID})."\n";
 		}
+		close($afaOUT);
 	} else {
 		$datestring = localtime();
 		print "[$datestring] $queryAfa exists, skipping alignment\n";
@@ -732,11 +714,10 @@ sub Ref_files {
 		'afa'      => "$refdir/captainRefs.afa",
 		'newick'   => "$refdir/captainRefs.newick",
 		'model'    => "$refdir/captainRefs.model",
-		'hmm'      => "$refdir/captainRefs.align.hmm",
 		'taxonomy' => "$refdir/captainRefs.taxonomy.tsv",
 		'outgroup' => "$refdir/captainRefs.outgroup.txt",
 	);
-	foreach my $type ('afa', 'newick', 'model', 'hmm', 'taxonomy') {
+	foreach my $type ('afa', 'newick', 'model', 'taxonomy') {
 		usage("\n[$datestring] error: the reference file $ref{$type} does not exist (build it with aux/buildFamilyRefs.pl)\n") if (! -f $ref{$type});
 	}
 	return(%ref);
@@ -756,11 +737,6 @@ sub Opts_check {
 		$opts->{'refdir'} = abs_path("$scriptDir/../db/captainRefs");
 	}
 	usage("\nError: the directory provided to --refdir does not exist\n") if (! -d $opts->{'refdir'});
-	if (not defined $opts->{'aligner'}) {
-		$opts->{'aligner'} = 'hmmalign';
-	} elsif ($opts->{'aligner'} ne 'hmmalign' && $opts->{'aligner'} ne 'mafft') {
-		usage("\nError: --aligner must be 'hmmalign' or 'mafft'\n");
-	}
 	if (not defined $opts->{'minLWR'}) {
 		$opts->{'minLWR'} = 0.9;
 	} elsif ($opts->{'minLWR'} <= 0 || $opts->{'minLWR'} > 1) {
