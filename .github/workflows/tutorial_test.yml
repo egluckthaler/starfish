@@ -2,8 +2,12 @@ name: starfish tutorial test
 
 # Runs examples/run_tutorial.sh, which performs every step of the wiki's
 # step-by-step tutorial on the example data and checks the results.
+# Pushes to other branches are covered by the pull_request trigger, so a push to a
+# PR branch is tested once rather than twice.
 on:
   push:
+    branches:
+      - main
   pull_request:
   workflow_dispatch:
   schedule:
