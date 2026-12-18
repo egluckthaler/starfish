@@ -205,7 +205,7 @@ you should observe the following printed output:
 results by status: ambiguous 2, assigned 10
 ```
 
-the family of each captain is written to ```elementFinder/macpha6_tyr.family.txt```, with the evidence behind each call in the accompanying .tsv file. Of the 7 captains that have an element, 6 are assigned to the Cephalus family and 1 to Ananke.
+the family of each captain is written to ```elementFinder/macpha6_tyr.family.txt```, with the evidence behind each call in the accompanying .tsv file. Of the 7 captains that have an element, 6 are assigned to the Cephalus family (familyID ```CephalusFamily```) and 1 to Ananke (```AnankeFamily```).
 
 replace all captain IDs with starship IDs to simplify downstream parsing:
 ```
