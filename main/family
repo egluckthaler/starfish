@@ -40,6 +40,11 @@ Optional:
                          (default: no_family)
 --graft                  also write <prefix>.placed.newick, the reference tree
                          with queries grafted onto their best placements.
+--graftEach              also write <prefix>.placedTrees\/, one tree per query,
+                         each holding the reference tree and that query alone.
+                         Writes one file of roughly the reference tree's size
+                         per query, so expect several hundred MB for thousands
+                         of queries.
 -f, --force              force all steps, instead of skipping if output already exists.
 -h, --help               print more details and exit.
 
@@ -67,6 +72,7 @@ main: {
 		'threads|T=i',
 		'noFamilyLabel=s',
 		'graft',
+		'graftEach|grafteach',
 		'force|f',
 		'h|help');
 	Opts_check(\%opts);
@@ -206,6 +212,25 @@ support        $opts{support} bootstrap replicates\n\n";
 			system("mv $workdir/$PREFIX.newick $OUTDIR/$PREFIX.placed.newick");
 			print "[$datestring] tree with grafted queries written to $OUTDIR/$PREFIX.placed.newick\n";
 		}
+
+		if (defined $opts{'graftEach'}) {
+			$datestring = localtime();
+			print "[$datestring] grafting each query onto its own copy of the reference tree..\n";
+			my $splitDir = "$workdir/split";
+			my $treeDir = "$OUTDIR/$PREFIX.placedTrees";
+			system("rm -rf $splitDir $treeDir");
+			system("mkdir -p $splitDir $treeDir");
+			my ($file2query) = Split_jplace($jplace, $splitDir);
+			my ($failCheck) = system("gappa examine graft --jplace-path $splitDir --out-dir $treeDir --allow-file-overwriting > $workdir/$PREFIX.graftEach.log 2>&1");
+			$datestring = localtime();
+			if ($failCheck != 0) { die "\n\n[$datestring] error: could not execute gappa examine graft on commandline, see $workdir/$PREFIX.graftEach.log, exiting..\n$!\n";}
+			my ($indexOUT) = Open_FH("$OUTDIR/$PREFIX.placedTrees.txt", "#captainID\ttreeFile\n");
+			foreach my $base (nsort keys %{$file2query}) {
+				print $indexOUT "$file2query->{$base}\t$PREFIX.placedTrees/$base.newick\n";
+			}
+			close($indexOUT);
+			print "[$datestring] ".scalar(keys %{$file2query})." trees written to $treeDir, indexed in $OUTDIR/$PREFIX.placedTrees.txt\n";
+		}
 	}
 
 	##############################
@@ -248,7 +273,7 @@ support        $opts{support} bootstrap replicates\n\n";
 		if (exists $perQuery{$queryID}) {
 			($familyID, $status, $bestID, $famLWR, $secondID, $secondLWR, $noFamLWR, $outgroupLWR) = Call_family($perQuery{$queryID}, $noFamilyLabel, $outgroupLabel, $opts{'minLWR'});
 		} elsif ($coverage{$tmpID} >= $opts{'minCov'}) {
-			$status = 'unplaced';
+			$status = 'failed';
 		}
 		$statusCount{$status}++;
 		my ($branches, $weakest) = ('.', '.');
@@ -634,6 +659,41 @@ sub Parse_per_query {
 		$perQuery{$name}{$taxopath} = $aLWR;
 	}
 	return(\%perQuery);
+}
+
+sub Split_jplace {
+	my ($jplaceFile, $outDir) = @_;
+	# one jplace per query, each holding the same reference tree and that query's placements
+	# alone, so that gappa examine graft returns one tree per query
+	my $datestring = localtime();
+	open(my $IN, '<', $jplaceFile) or usage("\nError: can't open $jplaceFile for reading\n");
+	my $json = join("", <$IN>);
+	close($IN);
+	my ($newick) = Read_jplace_tree($jplaceFile);
+	$json =~ m/"fields"\s*:\s*\[(.*?)\]/s or die "\n\n[$datestring] error: could not find the fields in $jplaceFile, exiting..\n";
+	my $fields = $1;
+	my $version = ($json =~ m/"version"\s*:\s*(\d+)/) ? $1 : 3;
+
+	my %file2query;
+	my %used;
+	while ($json =~ m/("p"\s*:\s*\[(?:\s*\[[^\]]*\]\s*,?)+\s*\]\s*,\s*"n(?:m)?"\s*:\s*\[([^\]]*)\])/gs) {
+		my ($placement, $nameBlock) = ($1, $2);
+		my ($queryID) = ($nameBlock =~ m/"((?:[^"\\]|\\.)*)"/);
+		next if (!defined $queryID);
+		$queryID =~ s/\\(.)/$1/g;
+		# gappa names each output tree after its input file, so the file name has to be safe
+		my $base = $queryID;
+		$base =~ s/[^A-Za-z0-9._-]/_/g;
+		$base = 'query' if ($base eq '');
+		$base = $base."_".(++$used{$base}) if (exists $used{$base});
+		$used{$base} = 1 if (not exists $used{$base});
+		$file2query{$base} = $queryID;
+		my ($OUT) = Open_FH("$outDir/$base.jplace");
+		print $OUT "{\n  \"tree\": \"".Json_escape($newick)."\",\n  \"placements\": [\n    {$placement}\n  ],\n  \"version\": $version,\n  \"fields\": [$fields]\n}\n";
+		close($OUT);
+	}
+	die "\n\n[$datestring] error: no placements found in $jplaceFile, exiting..\n" if (scalar(keys %file2query) == 0);
+	return(\%file2query);
 }
 
 sub Rename_jplace {
