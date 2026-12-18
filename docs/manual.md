@@ -333,13 +333,18 @@ Optional:
                          (default: no_family)
 --graft                  also write <prefix>.placed.newick, the reference tree
                          with queries grafted onto their best placements.
+--graftEach              also write <prefix>.placedTrees/, one tree per query,
+                         each holding the reference tree and that query alone.
+                         Writes one file of roughly the reference tree's size
+                         per query, so expect several hundred MB for thousands
+                         of queries.
 -f, --force              force all steps, instead of skipping if output already exists.
 -h, --help               print more details and exit.
 ```
 
 This command assigns each query captain to a *Starship* family by placing it on the reference captain phylogeny shipped with starfish, rather than by similarity to a profile HMM. Queries are added to the reference alignment with ```mafft```, placed on the reference tree with ```epa-ng```, and each placement is assigned a family with ```gappa examine assign```.
 
-A family is called when the likelihood weight of the placements within that family reaches ```--minLWR```, and the query's status is then 'assigned'. Otherwise the status records why no family was called: 'no_family' if the query instead places among reference captains that belong to no family, 'outgroup' if it places on the outgroup, 'fragment' if it covers less than ```--minCov``` of the reference alignment and so was never placed, and 'ambiguous' if its weight is spread across more than one family. Every query that is not assigned is written as ```unclassified``` in the .family.txt file; the status and the evidence behind each call, including the two best families and their weights, are in the accompanying .family.tsv file.
+A family is called when the likelihood weight of the placements within that family reaches ```--minLWR```, and the query's status is then 'assigned'. Otherwise the status records why no family was called: 'no_family' if the query instead places among reference captains that belong to no family, 'outgroup' if it places on the outgroup, 'fragment' if it covers less than ```--minCov``` of the reference alignment and so was never placed, 'ambiguous' if its weight is spread across more than one family, and 'failed' if the query passed the coverage floor but no placement came back for it. Every query that is not assigned is written as ```unassigned``` in the .family.txt file, the same label ```starfish subfamily``` uses for an element with no family; the status and the evidence behind each call, including the two best families and their weights, are in the accompanying .family.tsv file.
 
 By default each assignment is also scored with 100 bootstrap replicates of the reference alignment columns. This is the slowest part of the command and scales with the number of replicates rather than the number of queries, so ```--support 0``` turns it off. Branch support values from the reference tree are reported as well, but are better read as context than used as a filter.
 
@@ -514,7 +519,7 @@ The ```--region``` options are three homologous stretches of the mobilisation co
 
 All regions are oriented 5' to 3' with respect to the captain, so elements on either strand are directly comparable. One region is compared per run.
 
-Elements are only ever compared with other elements of the same family. All elements with a captain are reported in the ```.elements.tsv``` file, including those that were not compared, so that no element is silently dropped: elements with no entry in ```--family``` are labeled 'unassigned'; elements whose region could not be retrieved are labeled 'fail', with the reason.
+Elements are only ever compared with other elements of the same family. All elements with a captain are reported in the ```.elements.tsv``` file, including those that were not compared, so that no element is silently dropped: elements with no entry in ```--family``` are labeled 'unassigned'; elements whose region could not be retrieved are labeled 'failed', with the reason.
 
 Alignments are calculated with ```blastn```. For each pair, the highest scoring set of non-overlapping alignments on a single strand is retained, and identity and coverage are calculated across that set. Pairwise measurements are written to a ```.pairs.tsv``` file, and similarity scores for ```starfish group``` to a ```.sim``` file, in which a pair only scores if both sequences are covered by at least ```--mincov```. Every element is also compared with itself, so an element with no similarity to any other element is still grouped, as a subfamily of its own.
 
