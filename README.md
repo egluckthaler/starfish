@@ -44,7 +44,7 @@ conda activate starfish
 
 ## Documentation
 
-Head to our [GitHub Wiki](https://github.com/egluckthaler/starfish/wiki) for more [installation options](https://github.com/egluckthaler/starfish/wiki/Installation), a [manual](https://github.com/egluckthaler/starfish/wiki/Manual) with important details and considerations for each command, and a [step-by-step tutorial](https://github.com/egluckthaler/starfish/wiki/Step-by-step-tutorial). If you run into difficulties, please open an issue on [GitHub](https://github.com/egluckthaler/starfish/issues)
+Head to [docs/](docs/) for more [installation options](docs/installation.md), a [manual](docs/manual.md) with important details and considerations for each command, and a [step-by-step tutorial](docs/tutorial.md). If you run into difficulties, please open an issue on [GitHub](https://github.com/egluckthaler/starfish/issues)
 
 ## Citation and license
 

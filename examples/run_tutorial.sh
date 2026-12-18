@@ -62,8 +62,9 @@ EXPECT_FLANK="starfish flank was retired in v1.2.0"
 EXPECT_DEREPLICATE="found 5 regions with at least 1 cross-referenced element-insertion site pair"
 EXPECT_ELEMENTS=7
 EXPECT_FAMILIES="Ananke:1 Cephalus:6"             # familyID:count, sorted by familyID
-EXPECT_NAVISHAP_REGIONS="5 navis0001-hap0001
-1 navis0004-hap0002"                              # 'count navisHapID' lines; empty = report only
+EXPECT_SUBFAMILY_ELEMENTS="compared:7"            # 'status:count' in the subfamily .elements.tsv, sorted by status
+EXPECT_SUBFAMILYHAP_REGIONS="5 sf0001-hap0001
+1 sf0002-hap0002"                                 # 'count subfamilyHapID' lines; empty = report only
 
 ## parse options
 THREADS=2
@@ -96,7 +97,6 @@ main(){
         check_bin epa-ng
         check_bin gappa
         check_bin mafft
-        check_bin mmseqs
         check_bin strobealign
         check_bin samtools
         check_bin bedtools
@@ -208,22 +208,27 @@ element_finder(){
     grep -P '\tcap\t' elementFinder/macpha6.elements.bed | cut -f4,7 > elementFinder/macpha6.cap2ship.txt
     "$STARFISHDIR/aux/searchReplace.pl" --strict -i elementFinder/macpha6_tyr.family.txt -r elementFinder/macpha6.cap2ship.txt > elementFinder/macpha6_elements.family.txt
 
-    # group starships into naves based on captain sequences
-    mmseqs easy-cluster geneFinder/macpha6_tyr.filt_intersect.fas elementFinder/macpha6_tyr elementFinder/ --threads "$THREADS" --min-seq-id 0.5 -c 0.25 --alignment-mode 3 --cov-mode 0 --cluster-reassign > logs/mmseqs.log
-    "$STARFISHDIR/aux/mmseqs2mclFormat.pl" -i elementFinder/macpha6_tyr_cluster.tsv -g navis -o elementFinder/
+    # measure pairwise identity and coverage across the mobilisation component of each element.
+    # --region downstream compares the first 1kb downstream of the 5' terminus; --region captain
+    # (the only option for captains with no element boundaries) and --region spacer are alternatives
+    sf subfamily subfamily -T "$THREADS" -b elementFinder/macpha6.elements.bed -a ome2assembly.txt -f elementFinder/macpha6_elements.family.txt -r downstream -x macpha6 -o elementFinder/
+
+    # group elements into subfamilies: >= 80% identity across >= 95% of both sequences.
+    # elements with no similarity to any other element each become a subfamily of their own,
+    # because starfish subfamily compares every element with itself
+    sf group_subfamily group -m mcl -s elementFinder/macpha6.subfamily.downstream.sim -i sf -o elementFinder/ -t 0.8
 
     # group elements into haplotypes based on pairwise k-mer similarities
     sf sim sim -m element -t nucl -b elementFinder/macpha6.elements.bed -x macpha6 -o elementFinder/ -a ome2assembly.txt
     sf group group -m mcl -s elementFinder/macpha6.element.nucl.sim -i hap -o elementFinder/ -t 0.05
 
-    # replace captain IDs with starship IDs in the naves file, and merge naves with haplotypes
-    "$STARFISHDIR/aux/searchReplace.pl" -i elementFinder/macpha6_tyr_cluster.mcl -r elementFinder/macpha6.cap2ship.txt > elementFinder/macpha6.element_cluster.mcl
-    "$STARFISHDIR/aux/mergeGroupfiles.pl" -t elementFinder/macpha6.element_cluster.mcl -q elementFinder/macpha6.element.nucl.I1.5.mcl > elementFinder/macpha6.element.navis-hap.mcl
-    awk '{ for (i = 2; i <= NF; i++) print $i"\t"$1 }' elementFinder/macpha6.element.navis-hap.mcl > elementFinder/macpha6.element.navis-hap.txt
+    # merge subfamilies with haplotypes
+    "$STARFISHDIR/aux/mergeGroupfiles.pl" -t elementFinder/macpha6.subfamily.downstream.I1.5.mcl -q elementFinder/macpha6.element.nucl.I1.5.mcl > elementFinder/macpha6.element.subfamily-hap.mcl
+    awk '{ for (i = 2; i <= NF; i++) print $i"\t"$1 }' elementFinder/macpha6.element.subfamily-hap.mcl > elementFinder/macpha6.element.subfamily-hap.txt
 
-    # add family and navis-haplotype to the element metadata
-    join -t$'\t' -1 1 -2 2 <(sort -t$'\t' -k1,1 elementFinder/macpha6.element.navis-hap.txt | grep -P '_e|_s') <(sort -t$'\t' -k2,2 elementFinder/macpha6.elements.feat) | awk -F'\t' '{print}' > elementFinder/macpha6.elements.temp.feat
-    echo -e "#elementID\tfamilyID\tnavisHapID\tcontigID\tcaptainID\telementBegin\telementEnd\telementLength\tstrand\tboundaryType\temptySiteID\temptyContig\temptyBegin\temptyEnd\temptySeq\tupDR\tdownDR\tDRedit\tupTIR\tdownTIR\tTIRedit\tnestedInside\tcontainNested" > elementFinder/macpha6.elements.ann.feat
+    # add family and subfamily-haplotype to the element metadata
+    join -t$'\t' -1 1 -2 2 <(sort -t$'\t' -k1,1 elementFinder/macpha6.element.subfamily-hap.txt | grep -P '_e|_s') <(sort -t$'\t' -k2,2 elementFinder/macpha6.elements.feat) | awk -F'\t' '{print}' > elementFinder/macpha6.elements.temp.feat
+    echo -e "#elementID\tfamilyID\tsubfamilyHapID\tcontigID\tcaptainID\telementBegin\telementEnd\telementLength\tstrand\tboundaryType\temptySiteID\temptyContig\temptyBegin\temptyEnd\temptySeq\tupDR\tdownDR\tDRedit\tupTIR\tdownTIR\tTIRedit\tnestedInside\tcontainNested" > elementFinder/macpha6.elements.ann.feat
     join -t$'\t' -1 1 -2 1 <(sort -t$'\t' -k1,1 elementFinder/macpha6_elements.family.txt | grep -P '_e|_s' | cut -f1,2) <(sort -t$'\t' -k1,1 elementFinder/macpha6.elements.temp.feat) | awk -F'\t' '{print}' >> elementFinder/macpha6.elements.ann.feat
 
     # visualize nucmer alignments of elements against their empty sites with circos
@@ -245,11 +250,11 @@ region_finder(){
     "$STARFISHDIR/aux/filterOG.pl" -O ann/macph6.gene2og.mcl -a 1 -c 5 -o ann/
 
     # dereplicate to identify independently segregating element insertions
-    sf dereplicate dereplicate -e elementFinder/macpha6.element.navis-hap.mcl -t regionFinder/unaffiliated_tyrs.bed -F elementFinder/macpha6.elements.feat -S elementFinder/macpha6.elements.named.stats -O ann/macph6.gene2og.a1.c5.txt -g ome2gff.txt -x macpha6 -o regionFinder/ --flanking 3 --mismatching 1
+    sf dereplicate dereplicate -e elementFinder/macpha6.element.subfamily-hap.mcl -t regionFinder/unaffiliated_tyrs.bed -F elementFinder/macpha6.elements.feat -S elementFinder/macpha6.elements.named.stats -O ann/macph6.gene2og.a1.c5.txt -g ome2gff.txt -x macpha6 -o regionFinder/ --flanking 3 --mismatching 1
 
-    # count the number of regions each navis-haplotype is found in
-    grep -v '#' regionFinder/macpha6.fog3.d600000.m1.dereplicated.txt | cut -f2 | sort | uniq -c | perl -pe 's/ +//' | sort -k1,1nr > regionFinder/macpha6.navis-hap.region_counts.txt
-    cat regionFinder/macpha6.navis-hap.region_counts.txt
+    # count the number of regions each subfamily-haplotype is found in
+    grep -v '#' regionFinder/macpha6.fog3.d600000.m1.dereplicated.txt | cut -f2 | sort | uniq -c | perl -pe 's/ +//' | sort -k1,1nr > regionFinder/macpha6.subfamily-hap.region_counts.txt
+    cat regionFinder/macpha6.subfamily-hap.region_counts.txt
 
     # visualize haplotype alignments within each region with gggenomes
     if [[ $SKIPVIZ -eq 0 ]]; then
@@ -371,12 +376,26 @@ check_output(){
         fail "missing or empty file: $feat"
     fi
 
-    # regions per navis-haplotype
-    local counts=regionFinder/macpha6.navis-hap.region_counts.txt
-    if [[ -n "$EXPECT_NAVISHAP_REGIONS" ]]; then
-        check_value "regions per navis-haplotype" "$EXPECT_NAVISHAP_REGIONS" "$(cat "$counts" 2>/dev/null)"
+    # per-element subfamily results: every element with a captain must be accounted for
+    local sfel=elementFinder/macpha6.subfamily.downstream.elements.tsv
+    if [[ -s $sfel ]]; then
+        check_value "elements in $sfel" "$EXPECT_ELEMENTS" "$(grep -vc '^#' "$sfel" || true)"
+        if [[ -n "$EXPECT_SUBFAMILY_ELEMENTS" ]]; then
+            check_value "elements per subfamily status" "$EXPECT_SUBFAMILY_ELEMENTS" "$(grep -v '^#' "$sfel" | cut -f4 | sort | uniq -c | sed -E 's/^ *([0-9]+) (.*)$/\2:\1/' | paste -sd' ')"
+        else
+            echo "INFO  elements per subfamily status (no expected value set):"
+            grep -v '^#' "$sfel" | cut -f4 | sort | uniq -c | sed 's/^/        /'
+        fi
+    else
+        fail "missing or empty file: $sfel"
+    fi
+
+    # regions per subfamily-haplotype
+    local counts=regionFinder/macpha6.subfamily-hap.region_counts.txt
+    if [[ -n "$EXPECT_SUBFAMILYHAP_REGIONS" ]]; then
+        check_value "regions per subfamily-haplotype" "$EXPECT_SUBFAMILYHAP_REGIONS" "$(cat "$counts" 2>/dev/null)"
     elif [[ -s $counts ]]; then
-        echo "INFO  regions per navis-haplotype (no expected value set):"
+        echo "INFO  regions per subfamily-haplotype (no expected value set):"
         sed 's/^/        /' "$counts"
     fi
 
