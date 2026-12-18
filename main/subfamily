@@ -26,6 +26,18 @@ Required:
                            (e.g., the .family.txt file output by starfish family)
 -r, --region        STR    region of the mobilisation component to compare,
                            either 'downstream', 'captain' or 'spacer'.
+                           'downstream': the first --length bp downstream of
+                           the 5' terminus, i.e., the first --length bp inside
+                           the element.
+                           'captain': the first --length bp of the captain
+                           coding region, starting at its start codon. genomic
+                           DNA is used, so introns are included. the only
+                           option for captains with no element boundaries.
+                           'spacer': all sequence between the 5' terminus and
+                           the captain start codon.
+                           all regions are oriented 5' to 3' with respect to
+                           the captain, so that elements on either strand are
+                           directly comparable. one region per run.
 -x, --prefix        STR    prefix for naming all output files.
 -o, --outdir        DIR    output directory.
 
@@ -41,41 +53,10 @@ Required, with defaults:
                            (default: 1)
 
 Optional:
+-t, --tempdir       DIR    directory for writing temporary files.
+                           (default: --outdir)
 -h, --help                 print more details and exit.
 
-Subfamilies are monophyletic lineages of elements within a family that maintain
-approximately 80% nucleotide identity across 100% of the length of their
-mobilisation component (the captain and its termini). This script does not
-assign subfamilies itself: it measures pairwise nucleotide identity and
-coverage between elements of the same family, and writes those measurements for
-a grouping tool (e.g., starfish group) to cluster.
-
-The --region options are three homologous stretches of the mobilisation
-component, any of which may be used to delimit subfamilies:
-  downstream  the first --length bp downstream of the 5' terminus, i.e., the
-              first --length bp inside the element, starting at the element
-              boundary that lies upstream of the captain. Elements shorter
-              than --length bp are not compared.
-  captain     the first --length bp of the captain coding region, starting at
-              its start codon. Genomic DNA is used, so any introns are
-              included. Captains shorter than --length bp are not compared.
-              This is the only option available for captains that have no
-              element boundaries.
-  spacer      all DNA between the 5' terminus and the base before the captain
-              start codon. Its length varies per element; spacers shorter than
-              --minlength bp are not compared.
-All regions are oriented 5' to 3' with respect to the captain, so elements on
-either strand are directly comparable. One region is compared per run.
-
-Elements are only ever compared with other elements of the same family. All
-elements with a captain are reported in the .elements.tsv file, including those
-that were not compared, so that no element is silently dropped: elements with no
-entry in --family are labeled 'unassigned'; elements whose region could not be
-retrieved are labeled 'fail', with the reason.
-
-Alignments are calculated with blastn. For each pair, the highest scoring set of
-non-overlapping alignments on a single strand is retained, and identity and
-coverage are calculated across that set.
 
 /;
 	if (not defined $message) {
@@ -101,6 +82,7 @@ main: {
 		'minlength=i',
 		'mincov=f',
 		'threads|T=i',
+		'tempdir|t=s',
 		'h|help');
 	Opts_check(\%opts);
 
@@ -180,7 +162,7 @@ main: {
 		print "[$datestring] aligning all pairs of elements within each of ".scalar(keys %family2element)." families with blastn..\n";
 
 		# structured: {idA}{idB} = [ident, covA, covB, alnlen]
-		my ($pairwise) = Align_all_pairs_by_family(\%family2element, $opts{'outdir'}, $opts{'prefix'}, $opts{'region'}, $opts{'threads'});
+		my ($pairwise) = Align_all_pairs_by_family(\%family2element, $opts{'tempdir'}, $opts{'prefix'}, $opts{'region'}, $opts{'threads'});
 
 	#######################
 	#### PRINT RESULTS ####
@@ -286,11 +268,11 @@ sub Parse_region_sequence {
 }
 
 sub Align_all_pairs_by_family {
-	my ($family2element, $OUTDIR, $PREFIX, $REGION, $THREADS) = @_;
+	my ($family2element, $TEMPDIR, $PREFIX, $REGION, $THREADS) = @_;
 	my %pairwise;
 
 	# all sequence and blast files are temporary: only the measurements are kept
-	my $tempdir = tempdir("$OUTDIR/$PREFIX.subfamily.$REGION.XXXXXX", CLEANUP => 1);
+	my $tempdir = tempdir("$TEMPDIR/$PREFIX.subfamily.$REGION.XXXXXX", CLEANUP => 1);
 
 	foreach my $familyID (nsort keys %{$family2element}) {
 		my $elementCount = scalar(keys %{$family2element->{$familyID}});
@@ -481,4 +463,9 @@ sub Opts_check {
 		usage("\nError: --mincov must be between 0 and 1\n");
 	}
 	$opts->{'threads'} = 1 if (not defined $opts->{'threads'});
+	if (not defined $opts->{'tempdir'}) {
+		$opts->{'tempdir'} = $opts->{'outdir'};
+	} else {
+		usage("\nError: the directory provided to --tempdir does not exist\n") if (! -d $opts->{'tempdir'});
+	}
 }
