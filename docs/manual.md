@@ -21,7 +21,7 @@ TIP: If you set up ```starfish```'s command auto-completion, you can use the tab
 
 | Boundary | Description |
 |:---|:---|
-|flank| Determined by aligning the flanking sequence of an element with the flanking sequence of an empty target site. Indicates that candidate direct repeats corresponding to the target site could be found at the 5' and 3' ends of the element. Typically indicative of a clean insertion site. Output by ```starfish flank```|
+|flank| Determined by aligning the flanking sequence of an element with the flanking sequence of an empty target site. Indicates that candidate direct repeats corresponding to the target site could be found at the 5' and 3' ends of the element. Typically indicative of a clean insertion site. Output by ```starfish flank```, which was retired in v1.2.0 because its boundary calls were unreliable. Elements annotated with earlier versions may still carry this boundary type, and ```starfish summarize --flank``` still reads its output|
 |insert| Determined by aligning the flanking sequence of an element with the flanking sequence of an empty target site. Indicates that while an empty site was found, no direct repeats could be annotated. Typically indicative of a messy insertion site. Output by ```starfish insert```|
 |extend| Determined by aligning a known element to the sequence downstream of an unaffiliated captain Output by ```starfish extend```|
 
@@ -268,39 +268,6 @@ Checkpoint files are periodically printed out to help restart interrupted analys
 
 The outputted BED file may contain multiple candidate 'insert' boundary features for a given element that will be compared against each other in ```flank``` or ```summarize```. Boundaries associated with putatively 'clean' target sites will have the sequence of the target site printed in their attributes column. 
 
-## ```flank```
-```
-usage: starfish flank [args]
-
-annotate flanking repeats at element boundaries.
-
-Required:
--a, --assembly    FILE   2 column tsv: genomeID, path to assembly FASTA.
--b, --bed         FILE   BED file with insert features of mobile elements.
-                         (output by starfish insert)
--x, --prefix      STR    prefix for naming all output files.
--o, --outdir      DIR    the output directory.
-
-Required, with defaults:
--u, --upstream    INT    bp to search up and down from upstream boundary.
-                         (default: 100)
--d, --downstream  INT    bp to search up and down from downstream boundary.
-                         (default: 100)
--i, --maxTIR      INT    TIRs farther than this from DRs will be filtered out.
-                         (in bp; default: 50)
--e, --edit        FLT    TIR and DR pairs must be at least this similar.
-                         (based on Levenshtein edit distance; default: 0.75)
-
-Optional:
--h, --help               print more details and exit
-```
-
-This command annotates direct repeats \(DRs\) and terminal inverted repeats \(TIRs\)  around candidate element boundaries using a modified version of ```CNEfinder```. Although the resulting DR and TIR annotations are not always correct \(and the output often messy\), they provide an informed estimate of where the true boundaries of an element lies, and are helpful for comparing different candidate boundaries to each other. If you are interested in correctly annotating the DRs of a given element, it is strongly recommended to manually examine the element boundaries yourself. 
-
-For each candidate boundary associated with a putatively 'clean' target site, the sequence of the target site will be used as a query to search around the upstream and downstream boundaries. Boundary features that are not associated with a clean target site will not be searched for DRs. If no DRs were found for any insert boundary associated with a given element, this command will select the pair of insert boundaries whose upstream boundary is closest to the 5' end of the captain. If a pair of DRs is found, then the sequence surrounding them will be compared to each other for TIR-like motifs. 
-
-If multiple DRs and TIRs are found for a given element across different insert boundaries, then the DR or DR-TIR pair with the longest combined sequence will be chosen and all others ignored. The boundaries of the element will be defined by this single DR or DR-TIR pair. The empty target site from which that DR-TIR pair was derived is then chosen as the ‘reference’ target site for that element. 
-
 ## ```summarize```
 ```
 usage: starfish summarize [args]
@@ -337,6 +304,44 @@ Optional:
 This command summarizes and consolidates the output of the Element Finder module. It identifies all candidate Starship elements from ```--bed``` that have predicted boundary features, will choose the boundary feature that is closest to the captain \(if multiple boundary features are present\), will identify any elements that are nested or overlap each other by at least 1 bp, will print all elements to a new BED file, and will then print out their nucleic acid sequence. Relevant metadata, such as DRs and TIRs associated with each named element will be printed out to a summary file. Any features that are not assigned to an element \(e.g., unaffiliated candidate captains\) will not be printed out. Genes part of nested or overlapping elements will be assigned multiple elementIDs. Element regions are populated with gene features parsed from ```--gff```. For reproducibility, this command will also assign names to all insertion sites as follows ```<genomeID><SEP><count>``` and will print out a new ```.named.stats``` file with these names.
 
 # Region Finder module
+
+## ```family```
+```
+usage: starfish family [args]
+
+assign captains to families by phylogenetic placement on a reference tree.
+
+Required:
+-q, --query       FILE   FASTA file of captain amino acid sequences.
+-x, --prefix      STR    prefix for naming all output files.
+-o, --outdir      DIR    output directory.
+
+Required, with defaults:
+-r, --refdir      DIR    directory with the captain reference set.
+                         (default: <starfish>/db/captainRefs)
+-l, --minLWR      FLT    minimum likelihood weight needed to call a family.
+                         (default: 0.9)
+-c, --minCov      FLT    minimum fraction of reference alignment columns a
+                         query must cover to be placed. (default: 0.2)
+-s, --support     INT    bootstrap replicates used to score each assignment.
+                         0 turns the bootstrap off. (default: 100)
+-T, --threads     INT    number of threads to use for parallel processes.
+                         (default: 6)
+
+Optional:
+--noFamilyLabel   STR    label the reference set uses for captains in no family.
+                         (default: no_family)
+--graft                  also write <prefix>.placed.newick, the reference tree
+                         with queries grafted onto their best placements.
+-f, --force              force all steps, instead of skipping if output already exists.
+-h, --help               print more details and exit.
+```
+
+This command assigns each query captain to a *Starship* family by placing it on the reference captain phylogeny shipped with starfish, rather than by similarity to a profile HMM. Queries are added to the reference alignment with ```mafft```, placed on the reference tree with ```epa-ng```, and each placement is assigned a family with ```gappa examine assign```.
+
+A family is called when the likelihood weight of the placements within that family reaches ```--minLWR```, and the query's status is then 'assigned'. Otherwise the status records why no family was called: 'no_family' if the query instead places among reference captains that belong to no family, 'outgroup' if it places on the outgroup, 'fragment' if it covers less than ```--minCov``` of the reference alignment and so was never placed, and 'ambiguous' if its weight is spread across more than one family. Every query that is not assigned is written as ```unclassified``` in the .family.txt file; the status and the evidence behind each call, including the two best families and their weights, are in the accompanying .family.tsv file.
+
+By default each assignment is also scored with 100 bootstrap replicates of the reference alignment columns. This is the slowest part of the command and scales with the number of replicates rather than the number of queries, so ```--support 0``` turns it off. Branch support values from the reference tree are reported as well, but are better read as context than used as a filter.
 
 ## ```dereplicate```
 ```
