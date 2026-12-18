@@ -1,0 +1,539 @@
+#!/usr/bin/env perl
+use warnings;
+use strict;
+use Data::Dumper;
+use File::Basename;
+use File::Temp qw(tempdir);
+use Getopt::Long qw(:config auto_abbrev no_ignore_case);
+use Sort::Naturally;
+use FileHandle;
+$|=1;
+# Fishtank lib
+use Fishtank::Utils qw(dim_0_hash dim_1_hash Fasta_hash_many_files Glofish_bed_hash Parse_known_elements Reverse_complement Commandline_check Open_FH);
+
+sub usage {
+	my $message = shift;
+	my $usage = qq/
+usage: starfish cargotype [args]
+
+calculate pairwise similarity between the cargo of full length elements.
+
+Required:
+-b, --bed           FILE   BED file with feature coordinates of mobile elements.
+                           (output by starfish summarize)
+-a, --assembly      FILE   2 column tsv: genomeID, path to assembly FASTA.
+-g, --group         FILE   2 column tsv: elementID or captainID, groupID.
+                           only elements in the same group are compared.
+                           use subfamilyIDs to compare elements within
+                           subfamilies (recommended), or familyIDs to compare
+                           elements within families.
+-x, --prefix        STR    prefix for naming all output files.
+-o, --outdir        DIR    output directory.
+
+Required, with defaults:
+--minlength         INT    min length in bp of an element to compare.
+                           (default: 15000)
+--pid               INT    min perc identity of a local alignment for it to
+                           count towards identity and coverage.
+                           (default: 80)
+--hsp               INT    min length in bp of a local alignment for it to
+                           count towards identity and coverage.
+                           (default: 100)
+--mincov            FLT    min coverage of both sequences in a pair for that
+                           pair to receive a nonzero score in the .sim file.
+                           every element is also compared with itself, so an
+                           element with no similarity to any other element is
+                           still grouped, as a cargotype of its own.
+                           (default: 0.80)
+--nucmeropts        STR    options to pass to nucmer.
+                           (default: '--maxmatch')
+-T, --threads       INT    number of threads.
+                           (default: 1)
+
+Optional:
+-t, --tempdir       DIR    directory for writing temporary files.
+                           (default: --outdir)
+-h, --help                 print more details and exit.
+
+/;
+	if (not defined $message) {
+		$message = $usage;
+	} else {
+		$message = "$message\nuse -h for more details\n\n" ;
+	}
+	die($message);
+}
+
+sub details {
+	my $details = qq/
+details:
+
+the cargo of an element is all sequence between the captain stop codon and the
+3' terminus of the element, oriented 5' to 3' with respect to the captain so
+that elements on either strand are directly comparable. the 3' terminus is not
+trimmed. only full length elements, i.e., elements with boundaries beyond their
+captain, are compared.
+
+nested elements: any element whose coordinates lie entirely within the cargo of
+another element is masked with Ns in that element's cargo, and masked bases are
+excluded from both its length and its coverage. an element that carries a
+nested element is therefore compared on its own cargo only, and will group with
+an otherwise identical element that lacks the nested element. nested elements
+are compared separately, as elements in their own right. the IDs of nested
+elements and the number of masked bases are reported for each element in the
+.elements.tsv file.
+
+all cargo sequences in a group are aligned against each other with nucmer. for
+each pair of elements, local alignments with >= --pid identity and >= --hsp bp
+are accepted greedily, best first (length x identity), skipping any that overlap
+an accepted alignment in either sequence, so that no base is counted twice.
+identity is the mean identity of the accepted alignments, weighted by their
+length, and coverage is the fraction of each cargo's unmasked bases they cover.
+
+output files:
+<prefix>.cargotype.pairs.tsv     every pair of compared elements within a group,
+                                 in both directions, including pairs with no
+                                 alignment: idA, idB, groupID, ident, covA,
+                                 covB, alnlen, lenA, lenB, region. ident and
+                                 coverage are fractions between 0 and 1.
+<prefix>.cargotype.elements.tsv  every element with a captain, with its
+                                 status ('compared' or 'failed'), the reason
+                                 it failed, cargo length, masked bases and
+                                 nested elements.
+<prefix>.cargotype.sim           3 column tsv: idA, idB, score, for grouping
+                                 with starfish group. score is ident if both
+                                 covA and covB are >= --mincov, otherwise 0.
+
+cargotypes are groups of elements within a subfamily that share >= 80%
+nucleotide identity across local alignments totalling >= 80% reciprocal
+coverage of their cargo, e.g.:
+starfish group -m mcl -s <prefix>.cargotype.sim -i ct -t 0.8 -o <outdir>
+
+/;
+	eval { usage() };
+	die($@ . $details);
+}
+
+main: {
+
+	# parse and check options
+	my %opts;
+	GetOptions(\%opts,
+		'bed|b=s',
+		'assembly|a=s',
+		'group|g=s',
+		'prefix|x=s',
+		'outdir|o=s',
+		'minlength=i',
+		'pid=i',
+		'hsp=i',
+		'mincov=f',
+		'nucmeropts=s',
+		'threads|T=i',
+		'tempdir|t=s',
+		'h|help');
+	Opts_check(\%opts);
+
+	# check dependencies
+	my @commandlines = ("nucmer", "show-coords");
+	Commandline_check(\@commandlines);
+
+	print "\nKey parameters:
+--minlength   $opts{'minlength'}
+--pid         $opts{'pid'}
+--hsp         $opts{'hsp'}
+--mincov      $opts{'mincov'}
+nucmer        $opts{'nucmeropts'}\n";
+
+	#######################################
+	#### FORMAT CHECK AND READ IN DATA ####
+	#######################################
+
+		my $datestring = localtime();
+		print "\n[$datestring] reading in data..\n";
+
+		# Load up all assembly sequences into a single hash
+		# structured: {contigID} = sequence
+		my ($sequencePaths) = dim_0_hash($opts{'assembly'}, "\t", "1");
+		my ($id2sequence) = Fasta_hash_many_files($sequencePaths);
+
+		# Parse info from Starship regions
+		# structured: {contigID}{regionID}{featureID} = [begin, end, strand, tag, annotation]
+		my ($starshipFeatures) = Glofish_bed_hash($opts{'bed'});
+
+		# Parse the coordinates of any elements with 'cap' genes
+		# elementBegin and elementEnd are the upmost and downmost coordinates associated with this captain
+		# structured: {contigID}{regionID}{capID} = [elementBegin, elementEnd, strand, tag, ann]
+		my ($unitCoords, $unitCount) = Parse_known_elements($starshipFeatures);
+		usage("\nError: no elements with captains found in $opts{'bed'}\n") if ($unitCount == 0);
+
+		# Parse group assignments, which may be keyed by either elementID or captainID
+		# structured: {elementID or captainID} = groupID
+		my ($id2group) = dim_1_hash($opts{'group'}, "\t", "0:1");
+
+		$datestring = localtime();
+		print "[$datestring] found $unitCount elements with captains in $opts{'bed'}\n";
+
+	##############################
+	#### PARSE CARGO SEQUENCE ####
+	##############################
+
+		$datestring = localtime();
+		print "[$datestring] parsing the cargo of each element and masking nested elements..\n";
+
+		# structured: {elementID} = [captainID, groupID, status, reason, elementLength, sequence, maskedLength, nestedString]
+		my ($element2cargo) = Parse_cargo_sequence($unitCoords, $starshipFeatures, $id2sequence, $id2group, $opts{'minlength'});
+
+		# count up what we have to compare, by group
+		# structured: {groupID}{elementID} = sequence
+		my (%group2element, %statusCount);
+		foreach my $elementID (keys %{$element2cargo}) {
+			my ($captainID, $groupID, $status, $reason, $elementLength, $sequence) = @{$element2cargo->{$elementID}};
+			$statusCount{$status}++;
+			$group2element{$groupID}{$elementID} = $sequence if ($status eq 'compared');
+		}
+		foreach my $status (nsort keys %statusCount) {
+			$datestring = localtime();
+			print "[$datestring] $statusCount{$status} elements with status '$status'\n";
+		}
+		my $comparableCount = (defined $statusCount{'compared'}) ? $statusCount{'compared'} : 0;
+		if ($comparableCount == 0) {
+			$datestring = localtime();
+			print "[$datestring] error: no elements have both a group and a retrievable cargo region, so there is nothing to compare\n";
+			exit(1);
+		}
+
+	###########################################
+	#### ALIGN ALL PAIRS WITHIN EACH GROUP ####
+	###########################################
+
+		$datestring = localtime();
+		print "[$datestring] aligning all pairs of elements within each of ".scalar(keys %group2element)." groups with nucmer..\n";
+
+		# structured: {idA}{idB} = [ident, covA, covB, alnlen]
+		my ($pairwise) = Align_all_pairs_by_group(\%group2element, $opts{'tempdir'}, $opts{'prefix'}, $opts{'nucmeropts'}, $opts{'pid'}, $opts{'hsp'}, $opts{'threads'});
+
+	#######################
+	#### PRINT RESULTS ####
+	#######################
+
+		$datestring = localtime();
+		print "[$datestring] printing pairwise identity and coverage..\n";
+
+		my $outbase = "$opts{'outdir'}/$opts{'prefix'}.cargotype";
+		Print_element_file($element2cargo, "$outbase.elements.tsv");
+		my ($pairCount) = Print_pairs_file($pairwise, \%group2element, "$outbase.pairs.tsv");
+		Print_sim_file($pairwise, \%group2element, $opts{'mincov'}, "$outbase.sim");
+
+		$datestring = localtime();
+		print "[$datestring] printed $pairCount pairwise comparisons to $outbase.pairs.tsv\n";
+		print "[$datestring] printed per-element details to $outbase.elements.tsv\n";
+		print "[$datestring] printed scores for grouping to $outbase.sim\n";
+
+		$datestring = localtime();
+		print "[$datestring] done\n";
+
+}
+
+sub Parse_cargo_sequence {
+	my ($unitCoords, $starshipFeatures, $id2sequence, $id2group, $MINLENGTH) = @_;
+	my %element2cargo;
+
+	foreach my $contigID (keys %{$unitCoords}) {
+
+		# all elements on this contig, so that nested elements can be found
+		# structured: [elementID, elementBegin, elementEnd]
+		my @contigElements;
+		foreach my $elementID (keys %{$unitCoords->{$contigID}}) {
+			foreach my $captainID (keys %{$unitCoords->{$contigID}->{$elementID}}) {
+				my ($elementBegin, $elementEnd) = @{$unitCoords->{$contigID}->{$elementID}->{$captainID}};
+				push @contigElements, [$elementID, $elementBegin, $elementEnd];
+			}
+		}
+
+		foreach my $elementID (keys %{$unitCoords->{$contigID}}) {
+			foreach my $captainID (keys %{$unitCoords->{$contigID}->{$elementID}}) {
+				my ($elementBegin, $elementEnd, $strand) = @{$unitCoords->{$contigID}->{$elementID}->{$captainID}};
+				my $elementLength = $elementEnd - $elementBegin + 1;
+
+				# captain coordinates come from the 'cap' feature itself
+				my ($capBegin, $capEnd) = @{$starshipFeatures->{$contigID}->{$elementID}->{$captainID}}[0,1];
+
+				# an element whose boundaries are identical to its captain's has no termini, so it is not full length
+				my $hasBoundaries = (($elementBegin < $capBegin) || ($elementEnd > $capEnd)) ? 1 : 0;
+
+				# group assignments may be keyed by either elementID or captainID
+				my $groupID = 'unassigned';
+				if (defined $id2group->{$elementID}) {
+					$groupID = $id2group->{$elementID};
+				} elsif (defined $id2group->{$captainID}) {
+					$groupID = $id2group->{$captainID};
+				}
+
+				my ($status, $reason, $sequence, $maskedLength, $nestedString) = ('failed', '.', undef, 0, '.');
+				if (not exists $id2sequence->{$contigID}) {
+					$reason = 'no_contig_sequence';
+				} elsif ($groupID eq 'unassigned') {
+					$reason = 'no_group';
+				} elsif ($hasBoundaries == 0) {
+					$reason = 'no_element_boundaries';
+				} elsif ($elementLength < $MINLENGTH) {
+					$reason = 'element_shorter_than_minlength';
+				} else {
+
+					# the cargo runs from just after the captain stop codon to the 3' terminus
+					my ($begin, $end);
+					if ($strand eq '-') {
+						($begin, $end) = ($elementBegin, $capBegin - 1);
+					} else {
+						($begin, $end) = ($capEnd + 1, $elementEnd);
+					}
+
+					# clamp to the contig, in case boundaries were extended past its end
+					my $contigLength = length($id2sequence->{$contigID});
+					$begin = 1 if ($begin < 1);
+					$end = $contigLength if ($end > $contigLength);
+
+					if ($end < $begin) {
+						$reason = 'no_cargo';
+					} else {
+						$sequence = substr($id2sequence->{$contigID}, $begin - 1, $end - $begin + 1);
+
+						# mask any element that lies entirely within this element's cargo
+						my @nestedIDs;
+						foreach my $other (@contigElements) {
+							my ($otherID, $otherBegin, $otherEnd) = @{$other};
+							next if ($otherID eq $elementID);
+							next if (($otherBegin < $begin) || ($otherEnd > $end));
+							push @nestedIDs, $otherID;
+							substr($sequence, $otherBegin - $begin, $otherEnd - $otherBegin + 1) = 'N' x ($otherEnd - $otherBegin + 1);
+						}
+						$nestedString = join(",", nsort @nestedIDs) if (scalar @nestedIDs > 0);
+						$maskedLength = ($sequence =~ tr/Nn//);
+
+						# orient 5' to 3' with respect to the captain
+						$sequence = Reverse_complement($sequence, $elementID) if ($strand eq '-');
+
+						if (length($sequence) - $maskedLength == 0) {
+							$reason = 'cargo_fully_masked';
+							$sequence = undef;
+						} else {
+							$status = 'compared';
+						}
+					}
+				}
+				push @{$element2cargo{$elementID}}, $captainID, $groupID, $status, $reason, $elementLength, $sequence, $maskedLength, $nestedString;
+			}
+		}
+	}
+	return(\%element2cargo);
+}
+
+sub Align_all_pairs_by_group {
+	my ($group2element, $TEMPDIR, $PREFIX, $NUCMEROPTS, $PID, $HSP, $THREADS) = @_;
+	my %pairwise;
+
+	# all sequence and alignment files are temporary: only the measurements are kept
+	my $tempdir = tempdir("$TEMPDIR/$PREFIX.cargotype.XXXXXX", CLEANUP => 1);
+
+	foreach my $groupID (nsort keys %{$group2element}) {
+		my $elementCount = scalar(keys %{$group2element->{$groupID}});
+		my $datestring = localtime();
+		if ($elementCount == 1) {
+			print "[$datestring] group $groupID has a single element, so there is nothing to align\n";
+			next;
+		}
+		print "[$datestring] aligning $elementCount elements of group $groupID..\n";
+
+		# group IDs are used in file names, so keep them file system safe
+		my $fileID = $groupID;
+		$fileID =~ s/[^A-Za-z0-9._-]/_/g;
+		my $faFile = "$tempdir/$fileID.fna";
+		my ($faOUT) = Open_FH($faFile);
+		foreach my $elementID (nsort keys %{$group2element->{$groupID}}) {
+			print $faOUT ">$elementID\n$group2element->{$groupID}->{$elementID}\n";
+		}
+		close($faOUT);
+
+		# all cargo against all cargo in a single nucmer run. delta-filter is not used, because its
+		# 1-to-1 filters pick one best match per region across all sequences in the group, which would
+		# hide real pairwise matches; instead, overlapping alignments are resolved for each pair below
+		my $outprefix = "$tempdir/$fileID";
+		my ($failcheck) = system("nucmer $NUCMEROPTS -t $THREADS -p $outprefix $faFile $faFile > $outprefix.nucmer.log 2>&1");
+		if ($failcheck != 0) {
+			print "[$datestring] error: something went wrong with nucmer for group $groupID, check $outprefix.nucmer.log\n";
+			exit(1);
+		}
+		my $coordsFile = "$outprefix.coords";
+		($failcheck) = system("show-coords -THrcl -I $PID -L $HSP $outprefix.delta > $coordsFile 2> $outprefix.show-coords.log");
+		if ($failcheck != 0) {
+			print "[$datestring] error: something went wrong with show-coords for group $groupID, check $outprefix.show-coords.log\n";
+			exit(1);
+		}
+
+		# gather all alignments per ordered pair of sequences; the nucmer reference is idA, the query idB
+		# structured: {idA}{idB} = [[score, beginA, endA, beginB, endB, lengthA, identity], ..]
+		my %alignments;
+		open(my $IN, '<', $coordsFile) or die("\nError: could not open $coordsFile for reading\n");
+		while (my $line = <$IN>) {
+			chomp $line;
+			my ($beginA, $endA, $beginB, $endB, $lengthA, $lengthB, $identity, $lenR, $lenQ, $covR, $covQ, $idA, $idB) = split("\t", $line);
+			next if ($idA eq $idB);
+			($beginB, $endB) = ($endB, $beginB) if ($beginB > $endB);
+			push @{$alignments{$idA}{$idB}}, [$lengthA * $identity, $beginA, $endA, $beginB, $endB, $lengthA, $identity];
+		}
+		close($IN);
+
+		foreach my $idA (keys %alignments) {
+			foreach my $idB (keys %{$alignments{$idA}}) {
+				my ($ident, $alnLen, $coveredA, $coveredB) = Stitch_alignments($alignments{$idA}{$idB}, $group2element->{$groupID}->{$idA}, $group2element->{$groupID}->{$idB});
+				my $covA = $coveredA / Unmasked_length($group2element->{$groupID}->{$idA});
+				my $covB = $coveredB / Unmasked_length($group2element->{$groupID}->{$idB});
+				$covA = 1 if ($covA > 1);
+				$covB = 1 if ($covB > 1);
+				push @{$pairwise{$idA}{$idB}}, $ident, $covA, $covB, $alnLen;
+			}
+		}
+	}
+	return(\%pairwise);
+}
+
+sub Stitch_alignments {
+	my ($alignmentsRef, $sequenceA, $sequenceB) = @_;
+	my (@acceptedA, @acceptedB);
+	my ($identSum, $alnLen, $coveredA, $coveredB) = (0, 0, 0, 0);
+
+	# greedily accept the best alignments, skipping any that overlap an accepted
+	# alignment in either sequence, so that no base is ever counted twice.
+	# alignments on both strands are considered together, so that an inverted
+	# stretch of cargo still counts towards coverage
+	foreach my $alignment (sort {$b->[0] <=> $a->[0]} @{$alignmentsRef}) {
+		my ($score, $beginA, $endA, $beginB, $endB, $lengthA, $identity) = @{$alignment};
+		next if (Overlaps_any($beginA, $endA, \@acceptedA));
+		next if (Overlaps_any($beginB, $endB, \@acceptedB));
+		push @acceptedA, [$beginA, $endA];
+		push @acceptedB, [$beginB, $endB];
+		$identSum += $lengthA * $identity / 100;
+		$alnLen += $lengthA;
+		# masked bases (nested elements) never count as covered
+		$coveredA += Unmasked_length(substr($sequenceA, $beginA - 1, $endA - $beginA + 1));
+		$coveredB += Unmasked_length(substr($sequenceB, $beginB - 1, $endB - $beginB + 1));
+	}
+	my $ident = ($alnLen > 0) ? $identSum / $alnLen : 0;
+	return($ident, $alnLen, $coveredA, $coveredB);
+}
+
+sub Overlaps_any {
+	my ($begin, $end, $accepted) = @_;
+	foreach my $interval (@{$accepted}) {
+		return(1) if (($begin <= $interval->[1]) && ($end >= $interval->[0]));
+	}
+	return(0);
+}
+
+sub Unmasked_length {
+	my ($sequence) = @_;
+	my $masked = ($sequence =~ tr/Nn//);
+	return(length($sequence) - $masked);
+}
+
+sub Print_element_file {
+	my ($element2cargo, $outfile) = @_;
+	my ($OUT) = Open_FH($outfile, "#elementID\tcaptainID\tgroupID\tstatus\treason\telementLength\tcargoLength\tmaskedLength\tnestedElements\n");
+	foreach my $elementID (nsort keys %{$element2cargo}) {
+		my ($captainID, $groupID, $status, $reason, $elementLength, $sequence, $maskedLength, $nestedString) = @{$element2cargo->{$elementID}};
+		my $cargoLength = (defined $sequence) ? length($sequence) : '.';
+		$maskedLength = '.' if (not defined $sequence);
+		print $OUT "$elementID\t$captainID\t$groupID\t$status\t$reason\t$elementLength\t$cargoLength\t$maskedLength\t$nestedString\n";
+	}
+}
+
+sub Print_pairs_file {
+	my ($pairwise, $group2element, $outfile) = @_;
+	my ($OUT) = Open_FH($outfile, "#idA\tidB\tgroupID\tident\tcovA\tcovB\talnlen\tlenA\tlenB\tregion\n");
+	my $pairCount = 0;
+
+	# every pair of elements within a group is printed, including pairs with no alignment,
+	# so that a grouping tool never has to guess whether a missing pair failed or was not tried.
+	# lenA and lenB are unmasked cargo lengths, i.e., the denominators of covA and covB
+	foreach my $groupID (nsort keys %{$group2element}) {
+		my @elementIDs = nsort keys %{$group2element->{$groupID}};
+		foreach my $idA (@elementIDs) {
+			foreach my $idB (@elementIDs) {
+				next if ($idA eq $idB);
+				my ($ident, $covA, $covB, $alnLen) = (0, 0, 0, 0);
+				($ident, $covA, $covB, $alnLen) = @{$pairwise->{$idA}->{$idB}} if (defined $pairwise->{$idA}->{$idB});
+				print $OUT join("\t", $idA, $idB, $groupID, sprintf("%.4f", $ident), sprintf("%.4f", $covA), sprintf("%.4f", $covB), $alnLen, Unmasked_length($group2element->{$groupID}->{$idA}), Unmasked_length($group2element->{$groupID}->{$idB}), 'cargo')."\n";
+				$pairCount++;
+			}
+		}
+	}
+	return($pairCount);
+}
+
+sub Print_sim_file {
+	my ($pairwise, $group2element, $MINCOV, $outfile) = @_;
+	my ($OUT) = Open_FH($outfile);
+
+	# a pair only scores if both cargos are covered, so that a short shared stretch
+	# at high identity cannot by itself place two elements in the same cargotype
+	foreach my $groupID (nsort keys %{$group2element}) {
+		my @elementIDs = nsort keys %{$group2element->{$groupID}};
+		foreach my $idA (@elementIDs) {
+			# every element is compared with itself so that elements with no similarity to any
+			# other element are still grouped, as cargotypes of their own
+			print $OUT "$idA\t$idA\t1.0000\n";
+			foreach my $idB (@elementIDs) {
+				next if ($idA eq $idB);
+				my $score = 0;
+				if (defined $pairwise->{$idA}->{$idB}) {
+					my ($ident, $covA, $covB, $alnLen) = @{$pairwise->{$idA}->{$idB}};
+					$score = $ident if (($covA >= $MINCOV) && ($covB >= $MINCOV));
+				}
+				print $OUT "$idA\t$idB\t".sprintf("%.4f", $score)."\n";
+			}
+		}
+	}
+}
+
+sub Opts_check {
+	my ($opts) = @_;
+	details() if (exists $opts->{'h'});
+	usage("\nError: no arguments provided\n") if (scalar keys %{$opts} == 0);
+	usage("\nError: please provide a string to --prefix\n") if (not defined $opts->{'prefix'});
+	usage("\nError: please provide a directory to --outdir\n") if (not defined $opts->{'outdir'});
+	usage("\nError: the directory provided to --outdir does not exist\n") if (! -d $opts->{'outdir'});
+	usage("\nError: please provide a file to --bed\n") if (not defined $opts->{'bed'});
+	usage("\nError: the file provided to --bed does not exist\n") if (! -f $opts->{'bed'});
+	usage("\nError: please provide a file to --assembly\n") if (not defined $opts->{'assembly'});
+	usage("\nError: the file provided to --assembly does not exist\n") if (! -f $opts->{'assembly'});
+	usage("\nError: please provide a file to --group\n") if (not defined $opts->{'group'});
+	usage("\nError: the file provided to --group does not exist\n") if (! -f $opts->{'group'});
+	if (not defined $opts->{'minlength'}) {
+		$opts->{'minlength'} = 15000;
+	} elsif ($opts->{'minlength'} < 1) {
+		usage("\nError: --minlength must be a positive integer\n");
+	}
+	if (not defined $opts->{'pid'}) {
+		$opts->{'pid'} = 80;
+	} elsif (($opts->{'pid'} < 0) || ($opts->{'pid'} > 100)) {
+		usage("\nError: --pid must be between 0 and 100\n");
+	}
+	if (not defined $opts->{'hsp'}) {
+		$opts->{'hsp'} = 100;
+	} elsif ($opts->{'hsp'} < 1) {
+		usage("\nError: --hsp must be a positive integer\n");
+	}
+	if (not defined $opts->{'mincov'}) {
+		$opts->{'mincov'} = 0.80;
+	} elsif (($opts->{'mincov'} < 0) || ($opts->{'mincov'} > 1)) {
+		usage("\nError: --mincov must be between 0 and 1\n");
+	}
+	$opts->{'nucmeropts'} = '--maxmatch' if (not defined $opts->{'nucmeropts'});
+	$opts->{'threads'} = 1 if (not defined $opts->{'threads'});
+	if (not defined $opts->{'tempdir'}) {
+		$opts->{'tempdir'} = $opts->{'outdir'};
+	} else {
+		usage("\nError: the directory provided to --tempdir does not exist\n") if (! -d $opts->{'tempdir'});
+	}
+}

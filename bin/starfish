@@ -31,7 +31,7 @@ Element finder module:
    summarize          pick element boundaries, identify overlaps, and name sites.
 
 Region finder module:
-   dereplicate        situate element, site, and fragmented haplotypes in
+   dereplicate        situate element, site, and fragmented region genotypes in
                       genomic regions using flanking orthologs.
     
 Additional commands:
@@ -40,11 +40,13 @@ Additional commands:
    locus-viz          execute element\/region alignments with nucmer and
                       generate synteny schematics with gggenomes.
    genome-viz         visualize elements and sites in a genome with circos.
-   sim                calculate k-mer similarity between captains or elements.
+   sim                calculate k-mer similarity between captains.
    group              group captains or elements into families based on k-mers.
    family             assign captains to families by phylogenetic placement.
    subfamily          calculate pairwise similarity between the mobilisation
                       components of elements, for subfamily designation.
+   cargotype          calculate pairwise similarity between the cargo of
+                      elements, for cargotype designation.
    extend             extend downstream element boundary using BLASTn alignments.
    coverage           map short reads to a reference element library.
    augment            de novo gene annotation with metaeuk and a profile database.
@@ -115,6 +117,10 @@ main: {
 		usage("\n[$datestring] error: the \'subfamily\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/subfamily");
 		print "[$datestring] executing command: starfish subfamily $ARGS\n";
 		exit run_command("perl -I $starfishLIB $starfishDIR/main/subfamily $ARGS");
+	} elsif ($COMMAND eq 'cargotype') {
+		usage("\n[$datestring] error: the \'cargotype\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/cargotype");
+		print "[$datestring] executing command: starfish cargotype $ARGS\n";
+		exit run_command("perl -I $starfishLIB $starfishDIR/main/cargotype $ARGS");
 	} elsif ($COMMAND eq 'group') {
 		usage("\n[$datestring] error: the \'group\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/group");
 		print "[$datestring] executing command: starfish group $ARGS\n";
@@ -194,6 +200,6 @@ sub Opts_check {
 	my ($COMMAND) = @_;
 	usage() if (not defined $COMMAND);
 	usage() if ($COMMAND =~ m/^help$|^-h$|^--help$/);
-	usage("\nError: please specify a valid command\n") if ($COMMAND !~ m/^version$|^sim$|^group$|^subfamily$|^dereplicate$|^flank$|^extend$|^summarize$|^insert$|^cargo$|^pair-viz$|^locus-viz$|^coverage$|^genome-viz$|^format$|^format-ncbi$|^annotate$|^family$|^consolidate$|^sketch$|^augment$|^dereplicate-hood$/);
+	usage("\nError: please specify a valid command\n") if ($COMMAND !~ m/^version$|^sim$|^group$|^subfamily$|^cargotype$|^dereplicate$|^flank$|^extend$|^summarize$|^insert$|^cargo$|^pair-viz$|^locus-viz$|^coverage$|^genome-viz$|^format$|^format-ncbi$|^annotate$|^family$|^consolidate$|^sketch$|^augment$|^dereplicate-hood$/);
 }
 

@@ -10,7 +10,7 @@ _starfish() {
 	cur="${COMP_WORDS[COMP_CWORD]}"
 
 	if [[ ${COMP_CWORD} -eq 1 ]] ; then
-		opts="annotate family consolidate coverage sketch augment dereplicate-hood insert dereplicate extend summarize sim group subfamily cargo pair-viz locus-viz genome-viz format format-ncbi"
+		opts="annotate family consolidate coverage sketch augment dereplicate-hood insert dereplicate extend summarize sim group subfamily cargotype cargo pair-viz locus-viz genome-viz format format-ncbi"
 		COMPREPLY=( $(compgen -W "${opts}" -- ${cur}) )
 		return 0
 	fi

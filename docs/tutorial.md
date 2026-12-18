@@ -193,7 +193,7 @@ awk '{
 }' macpha6.elements.bed > macpha6.elements.color.bed
 ```
 
-once elements have been predicted, we can begin assigning them to families, subfamilies and haplotypes. *Starships* are currently classified into phylogenetic families that are named after the first element in that family to be described [Gluck-Thaler and Vogan 2024](https://academic.oup.com/nar/article/52/10/5496/7660083). Membership to a family is determined by placing a captain on the reference captain phylogeny with ```starfish family```. Each family is further subdivided into "subfamilies": monophyletic lineages of elements within a family that maintain approximately 80% nucleotide identity across 100% of the length of their mobilisation component, i.e., the captain and its termini. Subfamilies replace the element "naves" used in starfish v1. Elements from the same subfamily typically have the same target site, although may carry different cargo. It is therefore useful to further group *Starships* into 'haplotypes' based on pairwise k-mer or sequence-based similarities between their cargo sequences (see ```starfish sim``` and ```starfish group```). Here, we use a combination of subfamilies and cargo haplotypes to group elements by "subfamily-haplotype" combinations that represent distinct types of *Starships*.
+once elements have been predicted, we can begin assigning them to families, subfamilies and cargotypes. *Starships* are currently classified into phylogenetic families that are named after the first element in that family to be described [Gluck-Thaler and Vogan 2024](https://academic.oup.com/nar/article/52/10/5496/7660083). Membership to a family is determined by placing a captain on the reference captain phylogeny with ```starfish family```. Each family is further subdivided into "subfamilies": monophyletic lineages of elements within a family that maintain approximately 80% nucleotide identity across 100% of the length of their mobilisation component, i.e., the captain and its termini. Subfamilies replace the element "naves" used in starfish v1. Elements from the same subfamily typically have the same target site, although may carry different cargo. It is therefore useful to further group *Starships* within a subfamily into "cargotypes": groups of full length elements that share >= 80% nucleotide identity across local alignments totalling >= 80% reciprocal coverage of their cargo (see ```starfish cargotype```). Cargotypes replace the k-mer based element "haplotypes" used in starfish v1; the term haplotype is now used only to describe near identical copies of the same element. Here, we combine family, subfamily and cargotype into a single ID per element (e.g., ```CephalusFamily-sf0001-ct0001```) that represents a distinct type of *Starship*.
 
 first, assign all *Starships* to a family by placing their captains on the reference captain phylogeny:
 ```
@@ -223,26 +223,37 @@ every element with a captain is accounted for in ```elementFinder/macpha6.subfam
 starfish group -m mcl -s elementFinder/macpha6.subfamily.downstream.sim -i sf -o elementFinder/ -t 0.8
 ```
 
-use ```sourmash``` and ```mcl``` to group all elements into haplotypes based on pairwise k-mer similarities of element nucleotide sequences:
+list the subfamily of each element, so that only elements of the same subfamily have their cargo compared:
 ```
-starfish sim -m element -t nucl -b elementFinder/macpha6.elements.bed -x macpha6 -o elementFinder/ -a ome2assembly.txt
-starfish group -m mcl -s elementFinder/macpha6.element.nucl.sim -i hap -o elementFinder/ -t 0.05
+awk '{ for (i = 2; i <= NF; i++) print $i"\t"$1 }' elementFinder/macpha6.subfamily.downstream.I1.5.mcl > elementFinder/macpha6_elements.subfamily.txt
 ```
 
-merge subfamily with haplotype to create a subfamily-haplotype label for each *Starship*:
+now measure how similar the cargo of each element is to that of every other element in the same subfamily. The cargo is all sequence between the captain stop codon and the 3' terminus. Any element nested inside the cargo of another element is masked in that element's cargo, so that an element carrying a nested insertion still groups with an otherwise identical element; nested elements are compared separately, as elements in their own right. Elements shorter than 15 kb are not compared (```--minlength```):
 ```
-$STARFISHDIR/aux/mergeGroupfiles.pl -t elementFinder/macpha6.subfamily.downstream.I1.5.mcl -q elementFinder/macpha6.element.nucl.I1.5.mcl > elementFinder/macpha6.element.subfamily-hap.mcl
+starfish cargotype -T 2 -b elementFinder/macpha6.elements.bed -a ome2assembly.txt -g elementFinder/macpha6_elements.subfamily.txt -x macpha6 -o elementFinder/
+```
+
+every element with a captain is accounted for in ```elementFinder/macpha6.cargotype.elements.tsv```, along with any elements nested inside its cargo and how many bases were masked. now group elements into cargotypes, where a pair of elements is only linked if they share at least 80% nucleotide identity across local alignments covering at least 80% of both of their cargos (controlled by ```--pid``` and ```--mincov``` in the previous step):
+```
+starfish group -m mcl -s elementFinder/macpha6.cargotype.sim -i ct -o elementFinder/ -t 0.8
+```
+
+merge family, subfamily and cargotype into a single family-subfamily-cargotype ID for each *Starship*:
+```
+awk -F'\t' '{ members[$2] = members[$2] "\t" $1 } END { for (f in members) print f members[f] }' elementFinder/macpha6_elements.family.txt > elementFinder/macpha6.element.family.mcl
+$STARFISHDIR/aux/mergeGroupfiles.pl -t elementFinder/macpha6.subfamily.downstream.I1.5.mcl -q elementFinder/macpha6.cargotype.I1.5.mcl > elementFinder/macpha6.element.subfamily-cargotype.mcl
+$STARFISHDIR/aux/mergeGroupfiles.pl -t elementFinder/macpha6.element.family.mcl -q elementFinder/macpha6.element.subfamily-cargotype.mcl > elementFinder/macpha6.element.famSubfamCargotype.mcl
 ```
 
 convert mcl to gene2og format to simplify downstream parsing:
 ```
-awk '{ for (i = 2; i <= NF; i++) print $i"\t"$1 }' elementFinder/macpha6.element.subfamily-hap.mcl > elementFinder/macpha6.element.subfamily-hap.txt
+awk '{ for (i = 2; i <= NF; i++) print $i"\t"$1 }' elementFinder/macpha6.element.famSubfamCargotype.mcl > elementFinder/macpha6.element.famSubfamCargotype.txt
 ```
 
-now add the family and subfamily-haplotype into to the element.feat file to consolidate metadata:
+now add the family and family-subfamily-cargotype into to the element.feat file to consolidate metadata:
 ```
-join -t$'\t' -1 1 -2 2 <(sort -t$'\t' -k1,1 elementFinder/macpha6.element.subfamily-hap.txt | grep -P '_e|_s') <(sort -t$'\t' -k2,2 elementFinder/macpha6.elements.feat) | awk -F'\t' '{print}' > elementFinder/macpha6.elements.temp.feat
-echo -e "#elementID\tfamilyID\tsubfamilyHapID\tcontigID\tcaptainID\telementBegin\telementEnd\telementLength\tstrand\tboundaryType\temptySiteID\temptyContig\temptyBegin\temptyEnd\temptySeq\tupDR\tdownDR\tDRedit\tupTIR\tdownTIR\tTIRedit\tnestedInside\tcontainNested" > elementFinder/macpha6.elements.ann.feat
+join -t$'\t' -1 1 -2 2 <(sort -t$'\t' -k1,1 elementFinder/macpha6.element.famSubfamCargotype.txt | grep -P '_e|_s') <(sort -t$'\t' -k2,2 elementFinder/macpha6.elements.feat) | awk -F'\t' '{print}' > elementFinder/macpha6.elements.temp.feat
+echo -e "#elementID\tfamilyID\tfamSubfamCargotypeID\tcontigID\tcaptainID\telementBegin\telementEnd\telementLength\tstrand\tboundaryType\temptySiteID\temptyContig\temptyBegin\temptyEnd\temptySeq\tupDR\tdownDR\tDRedit\tupTIR\tdownTIR\tTIRedit\tnestedInside\tcontainNested" > elementFinder/macpha6.elements.ann.feat
 join -t$'\t' -1 1 -2 1 <(sort -t$'\t' -k1,1 elementFinder/macpha6_elements.family.txt | grep -P '_e|_s' | cut -f1,2) <(sort -t$'\t' -k1,1 elementFinder/macpha6.elements.temp.feat) | awk -F'\t' '{print}' >> elementFinder/macpha6.elements.ann.feat
 ```
 
@@ -292,7 +303,7 @@ starfish pair-viz -m all -t empty -T 2 -A nucmer -a ome2assembly.txt -b elementF
 
 ## Region finder module
 
-The final step of a ```starfish``` analysis involves situating elements and insertion sites into genomic regions so we know which insertions are shared across individuals or not. This allows us to not only genotype specific element insertions across multiple individuals in a unified fashion, but to identify different copies of a given element that is present across multiple sites within a population. In this procedure, we leverage two types of orthologous relationships: subfamily-haplotype relationships between elements (which allows us to genotype the presence/absence of specific elements at specific sites) and ortholog relationships between all genes across all genomes (which allows us to identify homologous genomic regions). For a given region, an individual will automatically be genotyped as either an “empty” haplotype, if orthogroups from the upstream element flank are adjacent to orthogroups from the downstream element flank; a “fragmented” haplotype if it contains a *Starship*-associated orthogroups; or as an "element" haplotype if it contains at least 1 element insertion. If a specific region can't be found in a given individual, that individual will not receive a genotype. 
+The final step of a ```starfish``` analysis involves situating elements and insertion sites into genomic regions so we know which insertions are shared across individuals or not. This allows us to not only genotype specific element insertions across multiple individuals in a unified fashion, but to identify different copies of a given element that is present across multiple sites within a population. In this procedure, we leverage two types of orthologous relationships: family-subfamily-cargotype relationships between elements (which allows us to genotype the presence/absence of specific elements at specific sites) and ortholog relationships between all genes across all genomes (which allows us to identify homologous genomic regions). For a given region, an individual will automatically be genotyped as either an “empty” region genotype, if orthogroups from the upstream element flank are adjacent to orthogroups from the downstream element flank; a “fragmented” region genotype if it contains a *Starship*-associated orthogroups; or as an "element" region genotype if it contains at least 1 element insertion. If a specific region can't be found in a given individual, that individual will not receive a genotype. 
 
 We use ortholog information from the eggnog mapper analysis to group all genes into ortholog groups since this is just a quick analysis. We would otherwise recommend running a more comprehensive analysis, like [Orthofinder](https://github.com/davidemms/OrthoFinder), [mmseqs](https://github.com/soedinglab/MMseqs2), or [Pangloss](https://github.com/chmccarthy/Pangloss) because not all genes will be assigned to an emapper orthogroup and emapper orthogroups typically do not provide fine-grained information.
 
@@ -301,7 +312,7 @@ create a dedicated directory for good housekeeping:
 mkdir regionFinder
 ```
 
-create a file with tyrs that are not found in any elements (this will let us assign them to fragmented haplotypes in the ```dereplicate``` analysis, which can be helpful if annotating 'dead' or 'derelict' element copies):
+create a file with tyrs that are not found in any elements (this will let us assign them to fragmented region genotypes in the ```dereplicate``` analysis, which can be helpful if annotating 'dead' or 'derelict' element copies):
 ```
 grep -f <(comm -23 <(cut -f1 geneFinder/macpha6_tyr.filt_intersect.ids | sort) <(grep -P '\tcap\t|\ttyr\t' elementFinder/macpha6.elements.bed | cut -f4| sort)) geneFinder/macpha6.tyr.bed > regionFinder/unaffiliated_tyrs.bed
 ```
@@ -315,7 +326,7 @@ it is more useful to play around with copy number thresholds than with genome ab
 
 now, dereplicate your data to identify independently segregating element insertions:
 ```
-starfish dereplicate -e elementFinder/macpha6.element.subfamily-hap.mcl -t regionFinder/unaffiliated_tyrs.bed -F elementFinder/macpha6.elements.feat -S elementFinder/macpha6.elements.named.stats -O ann/macph6.gene2og.a1.c5.txt -g ome2gff.txt -x macpha6 -o regionFinder/ --flanking 3 --mismatching 1
+starfish dereplicate -e elementFinder/macpha6.element.famSubfamCargotype.mcl -t regionFinder/unaffiliated_tyrs.bed -F elementFinder/macpha6.elements.feat -S elementFinder/macpha6.elements.named.stats -O ann/macph6.gene2og.a1.c5.txt -g ome2gff.txt -x macpha6 -o regionFinder/ --flanking 3 --mismatching 1
 ```
 
 the ```--flanking``` option controls how many ortholog groups on each flanking side of an element insertion are used to determine region homology: the higher this value, the more strict the criteria for determining homology. the ```--mismatching``` option controls how many mismatches are permitted when grouping flanking regions between individuals into the same homologous genomic region: the lower this value, the more strict the criteria for determining homology. We would normally recommend going with the default ```--flanking 6``` and ```--mismatching 1```; however, because the *Defiant* insertion in this example dataset is in a gene-sparse region, it can only be recovered with ```--flanking 3``` since fewer than 6 ortholog groups are present in the flanking regions around its insertion. 
@@ -325,24 +336,27 @@ a lot of information will be printed to STDOUT, but somewhere in there you shoul
 found 5 regions with at least 1 cross-referenced element-insertion site pair
 ```
 
-element haplotypes consist of predicted mobile element sequences. Empty haplotypes consist of a contiguous sequence formed by the flanking regions of an element. Fragmented haplotypes consist of a non-empty sequence flanked by the flanking regions of an element but missing a predicted element. Coordinates of predicted insertion sites from the Element Finder module are cross referenced with empty and fragmented haplotypes and are considered to be 'verified' if their coordinates overlap, since they now have two independent lines of evidence supporting their designation as a bonafide insertion site: one from the Element Finder module (determined by sequence searching) and one from the Region Finder module (determined by ortholog group matching). 
+element region genotypes consist of predicted mobile element sequences. Empty region genotypes consist of a contiguous sequence formed by the flanking regions of an element. Fragmented region genotypes consist of a non-empty sequence flanked by the flanking regions of an element but missing a predicted element. Coordinates of predicted insertion sites from the Element Finder module are cross referenced with empty and fragmented region genotypes and are considered to be 'verified' if their coordinates overlap, since they now have two independent lines of evidence supporting their designation as a bonafide insertion site: one from the Element Finder module (determined by sequence searching) and one from the Region Finder module (determined by ortholog group matching). 
 
-one of the best pieces of evidence that a starship is real is if you find the same subfamily-haplotype in at least two different regions because this demonstrates that the subfamily-haplotype is a single transposing unit. Count the number of regions each subfamily-haplotype is found in: 
+one of the best pieces of evidence that a starship is real is if you find the same family-subfamily-cargotype in at least two different regions because this demonstrates that the family-subfamily-cargotype is a single transposing unit. Count the number of regions each family-subfamily-cargotype is found in: 
 ```
 grep -v '#' regionFinder/macpha6.fog3.d600000.m1.dereplicated.txt | cut -f2 | sort | uniq -c | perl -pe 's/ +//' | sort -k1,1nr
 ```
 
 which gives:
 ```
-5 sf0001-hap0001
-1 sf0002-hap0002
+2 CephalusFamily-sf0001-ct0001
+1 AnankeFamily-sf0002-ct0005
+1 CephalusFamily-sf0001-ct0002
+1 CephalusFamily-sf0001-ct0003
+1 CephalusFamily-sf0001-ct0004
 ```
 
-as before, it is strongly recommended to look at haplotype alignments within each region to manually filter out false positives. We have streamlined the inspection process by using gggenomes to visualize nucmer alignments (takes ~5min):
+as before, it is strongly recommended to look at region genotype alignments within each region to manually filter out false positives. We have streamlined the inspection process by using gggenomes to visualize nucmer alignments (takes ~5min):
 
 ```
 mkdir locusViz
-starfish locus-viz -T 2 -m region -a ome2assembly.txt -b elementFinder/macpha6.elements.bed -x macpha6 -o locusViz/ -A nucmer -r regionFinder/macpha6.fog3.d600000.m1.regions.txt -d regionFinder/macpha6.fog3.d600000.m1.dereplicated.txt -j regionFinder/macpha6.fog3.d600000.m1.haplotype_jaccard.sim  -g ome2consolidatedGFF.txt --tags geneFinder/macpha6_tyr.filt_intersect.ids --gc macpha6.assemblies.gcContent_w1000.bed
+starfish locus-viz -T 2 -m region -a ome2assembly.txt -b elementFinder/macpha6.elements.bed -x macpha6 -o locusViz/ -A nucmer -r regionFinder/macpha6.fog3.d600000.m1.regions.txt -d regionFinder/macpha6.fog3.d600000.m1.dereplicated.txt -j regionFinder/macpha6.fog3.d600000.m1.region_genotype_jaccard.sim  -g ome2consolidatedGFF.txt --tags geneFinder/macpha6_tyr.filt_intersect.ids --gc macpha6.assemblies.gcContent_w1000.bed
 ```
 
 the gggenomes script printed out by default should accommodate the length of most regions. But depending on the region length, the visualization may be wonky. Edit the R script or the \*.seqs.config file (to flip sequence orientations) and re-run the R script manually in case you want to make custom edits. 
@@ -350,7 +364,7 @@ the gggenomes script printed out by default should accommodate the length of mos
 #### Summary of key output files
 
 * \*.mat files contain matrix-formatted data useful for visualizing alongside phylogenetic trees (e.g., using ```$STARFISHDIR/aux/mat2tree.py```). To aid with heatmap-based visualizations, the *.genome.mat file uses '-1' to represent the presence of an empty side, '2' to represent the presence of an element, '1' to represent the presence of a fragmented element, and '0' to represent missing data. 
-* \*.sim files contain pairwise jaccard similarities between different regions and haplotypes within regions that among other things, will be useful for logically arranging haplotypes within synteny plots. 
+* \*.sim files contain pairwise jaccard similarities between different regions and region genotypes within regions that among other things, will be useful for logically arranging region genotypes within synteny plots. 
 * the \*.dereplicated.txt file contains metadata about the elements present in each region, including the 'reference' element which is defined as the longest element whose predicted insertion site is found within the region. 
-* the \*.regions.txt file contains metadata about  the element, empty, and fragmented haplotypes found in each region. 
+* the \*.regions.txt file contains metadata about  the element, empty, and fragmented region genotypes found in each region. 
 

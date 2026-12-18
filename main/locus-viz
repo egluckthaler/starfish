@@ -48,7 +48,7 @@ Required, if --mode region or element:
 Required, if --mode region (all output by starfish dereplicate):
 -r, --regions       FILE   regions.txt file.
 -d, --dereplicated  FILE   dereplicated.txt file.
--j, --jaccard       FILE   haplotype_jaccard.sim file.
+-j, --jaccard       FILE   region_genotype_jaccard.sim file.
 
 Required, if --mode element or schematic
 -l, --list          FILE   1 column of elementID(s) to visualize.
@@ -68,10 +68,10 @@ Optional:
                            (e.g., output by \/utils\/seq-gc.sh)
 --tags              FILE   2 column tsv: geneID, gene tag.
                            (tags in --bed have priority)
---dedup                    only visualize non-redundant empty haplotypes.
+--dedup                    only visualize non-redundant empty region genotypes.
                            (useful if visualizing many genomes)
 --featureID                label all gene models with their featureID.
---regionOrder              arrange haplotypes as they appear in the regions file.
+--regionOrder              arrange region genotypes as they appear in the regions file.
                            (for --mode region only)
 --nocap                    parse all elements, even if they do not have a captain
 --force                    force all steps even if output already exists.

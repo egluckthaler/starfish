@@ -16,10 +16,12 @@ sub usage {
 	my $usage = qq/
 usage: starfish sim [args]
 
-calculate k-mer similarity between captains or elements.
+calculate k-mer similarity between captains.
  
 Required:
--m, --mode          STR    what features to compare, either 'cap' or 'element'.
+-m, --mode          STR    what features to compare. only 'cap' is supported:
+                           'element' was removed in v2.0, compare element
+                           cargo with starfish cargotype instead.
 -t, --type          STR    sequence type to compare, either 'nucl' or 'prot'.
 -b, --bed           FILE   BED file with feature coordinates of mobile elements.
 -x, --prefix        STR    prefix for naming all output files.
@@ -41,8 +43,6 @@ Optional:
 -d, --dereplicated  FILE   dereplicated.txt file.
                            (output by starfish dereplicate)
 -g, --group         FILE   MCL-formatted group file with elementIDs.
--F, --feat          FILE   elements.feat file.
-                           (output by starfish summarize; if -m element)
 -r, --restrict      FILE   file where each row contains tab-separated regionIDs.
 -h, --help                 print more details and exit.
 
@@ -68,7 +68,6 @@ main: {
 		'prefix|x=s',
 		'outdir|o=s',
 		'restrict|r=s',
-		'feat|F=s',
 		'group|g=s',
 		'kmer=s',
 		'scaled=s',
@@ -95,8 +94,7 @@ main: {
 		print "\n[$datestring] reading in data..\n";
 	
 		# define the genetic units being compared
-		my $comparisonUnit = 'elements';
-		$comparisonUnit = 'element captains' if ($opts{'mode'} eq 'cap');
+		my $comparisonUnit = 'element captains';
 
 		# Load up all assembly or protein sequences into a single hash
 		# Structured: {sequenceID} = sequence
@@ -108,8 +106,8 @@ main: {
 		}
 		my ($id2sequence) = Fasta_hash_many_files($sequencePaths);
 		
-		my ($starshipFeatures, $starship2nodeData, $unitCoords, $unitCount, $restrictedComparisons, $nested);
-		if (($opts{'mode'} eq 'cap') || ($opts{'mode'} eq 'element')) {
+		my ($starshipFeatures, $starship2nodeData, $unitCoords, $unitCount, $restrictedComparisons);
+		if ($opts{'mode'} eq 'cap') {
 
 			# Parse info from Starship regions
 			# structured: {contigID}{regionID}{featureID} = [begin, end, strand, tag, annotation]
@@ -134,10 +132,6 @@ main: {
 			# restricted (ie allowed) starship-starship comparisons
 			# structured: {ship1}{ship2} = 1
 			my ($restrictedComparisons) = dim_2_hash($opts{'restrict'}, "\t", "0:1") if (defined $opts{'restrict'});
-		
-			# for each element, identify all nested elements it contains
-			# structured: {focalElementID}{nestedElementID} = 1
-			my ($nested) = Parse_nested_elements($opts{'feat'}) if (defined $opts{'feat'});
 
 		} 
 				
@@ -157,8 +151,6 @@ main: {
 			my $unitSequence;
 			if ($opts{'mode'} eq 'cap') {	
 				($unitSequence) = Parse_captain_sequence($starshipFeatures, $id2sequence, $opts{'type'}); # if just comparing captains, no need to figure out nesting
-			} elsif ($opts{'mode'} eq 'element') {
-				($unitSequence) = Parse_element_sequence($unitCoords, $id2sequence, $nested);
 			} 
 	
 		###################################
@@ -330,100 +322,6 @@ sub Calculate_pairwise_mashsim {
 	return(\%similarities);
 }
 
-sub Parse_element_sequence {
-	my ($unitCoords, $id2sequence, $nested) = @_;
-
-	my %unitSequence;
-	foreach my $contigID (keys %{$unitCoords}) {
-		foreach my $regionID (keys %{$unitCoords->{$contigID}}) {
-		
-			# figure out the coordinates of all nested elements so we can ignore them
-			my @forbiddenRanges;
-			if (defined $nested) {
-				if (exists $nested->{$regionID}) {
-					foreach my $nestedID (keys %{$nested->{$regionID}}) {
-						foreach my $nestedCapID (keys %{$unitCoords->{$contigID}->{$nestedID}}) { # notice we iterate directly through nestedID, since we know it must be on the same contig
-							my ($nestedBegin, $nestedEnd, $nestedStrand) = @{$unitCoords->{$contigID}->{$nestedID}->{$nestedCapID}};
-							push @forbiddenRanges, "${nestedBegin}-${nestedEnd}";
-						}
-					}
-				}
-			}
-			
-			# consolidate all overlapping ranges into non-overlapping segments
-			my @consolidatedRanges;
-			if (scalar @forbiddenRanges > 0) {
-				@forbiddenRanges = nsort @forbiddenRanges; # should arrange all coordinates nicely
-				my $currentRange = shift @forbiddenRanges;
-				my ($currentBegin, $currentEnd) = split/-/, $currentRange;
-				
-				# attempt to extend, or find next non-overlapping range
-				while (scalar @forbiddenRanges > 0) {
-					my ($nextRange) = shift @forbiddenRanges;
-					my ($nextBegin, $nextEnd) = split/-/, $nextRange;
-					if (($nextEnd > $currentEnd) && ($nextBegin <= $currentEnd)) { #
-						# extend currentEnd if the next range overlaps partially, yet extends further
-						$currentEnd = $nextEnd; 
-					} elsif ($nextBegin > $currentEnd) {
-						# we have a non-overlapping segment, so store the previous segment and continue on from this one
-						push @consolidatedRanges, $currentBegin, $currentEnd;
-						($currentBegin, $currentEnd) = ($nextBegin, $nextEnd);
-					} else {
-						# any segment that does not meet these criteria is completely enveloped, so we can ignore it
-						next;
-					}
-				}
-				# add the last observed currentBegin and currentEnd
-				push @consolidatedRanges, $currentBegin, $currentEnd;
-			}
-			
-			# now iterate through the focal starship of interest
-			foreach my $capID (keys %{$unitCoords->{$contigID}->{$regionID}}) {
-				my ($shipBegin, $shipEnd, $shipStrand) = @{$unitCoords->{$contigID}->{$regionID}->{$capID}};
-				
-				# take all starship sequence that is not contained within forbidden coords
-				if (exists $id2sequence->{$contigID}) {
-					
-					if (scalar @consolidatedRanges > 0) {
-						# troubleshooting
-						#print "$regionID\t";
-						#print Dumper(\@consolidatedRanges);
-						# add begin and end coordinates so array now contains ordered pairs of coordinates that we should be taking sequence from
-						unshift @consolidatedRanges, $shipBegin;
-						push @consolidatedRanges, $shipEnd;
-						
-						# store all segments as individual sequences
-						while (scalar @consolidatedRanges > 1) {
-							my $segmentBegin = shift @consolidatedRanges;
-							my $segmentEnd = shift @consolidatedRanges;
-							
-							# sanity check
-							if (($segmentEnd - $segmentBegin) > 31) { # will also avoid situations where the boundaries were extended past the end of the focal element
-								my $segSeq = substr($id2sequence->{$contigID}, $segmentBegin - 1, $segmentEnd - $segmentBegin);
-								if (exists $unitSequence{$regionID}{$regionID}) {
-									$unitSequence{$regionID}{$regionID} .= "NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN$segSeq"; # add 40 Ns to simulate the masking of intervening sequence
-								} else {
-									$unitSequence{$regionID}{$regionID} = $segSeq; 
-								}
-							}
-						}
-						
-						
-					} else {
-						my $seq = substr($id2sequence->{$contigID}, $shipBegin - 1, $shipEnd - $shipBegin);
-						$unitSequence{$regionID}{$regionID} = $seq;
-					}
-					
-				} else {
-					my $datestring = localtime();
-					print "[$datestring] warning: can't find sequence for $contigID in supplied assembly files, skipping..\n";					
-				}
-			}
-		}
-	}
-	return(\%unitSequence);
-}
-
 sub Parse_captain_sequence {
 	my ($starshipFeatures, $id2sequence, $TYPE) = @_;
 
@@ -514,23 +412,6 @@ sub Parse_group_file_by_member {
 	return(\%element2group);	
 }
 
-
-sub Parse_nested_elements {
-	my ($featureFile) = @_;
-	my %nested;
-	open(my $IN, '<', $featureFile) or usage("\nError: could not open $featureFile for reading\n");
-	while (my $line = <$IN>) {
-		next if ($line =~ m/^#/);
-		chomp $line;
-		#acquire nesting info
-		my ($contigID, $starshipID, $captainID, $elementBegin, $elementEnd, $elementLength, $strand, $boundaryType, $emptyContig, $emptyBegin, $emptyEnd, $emptySeq, $upTSD, $downTSD, $TSDedit, $upTIR, $downTIR, $TIRedit, $nestedInside, $containNested) = split("\t", $line);
-		my @nested = split/,/, $containNested;
-		foreach my $nest (@nested) {
-			$nested{$starshipID}{$nest} = 1;
-		}
-	}
-	return(\%nested);	
-}
 
 #################
 ### for recycling
@@ -637,16 +518,15 @@ sub Opts_check {
 	if (defined $opts->{'restrict'}) {
 		usage("\nError: the file provided to --restrict does not exist\n") if (! -f $opts->{'restrict'});
 	}
-	if (defined $opts->{'feat'}) {
-		usage("\nError: the file provided to --feat does not exist\n") if (! -f $opts->{'feat'});
-	}
 	if (defined $opts->{'dereplicated'}) {
 		usage("\nError: the file provided to --dereplicated does not exist\n") if (! -f $opts->{'dereplicated'});
 	}
 	if (not defined $opts->{'mode'}) {
-		usage("\nError: you must specify an option for --mode, either 'cap' or 'element'\n");
-	} elsif ($opts->{'mode'} !~ m/^cap$|^element$/) {
-		usage("\nError: unrecognized option for --mode, must be either 'cap' or 'element'\n");
+		usage("\nError: you must specify an option for --mode, 'cap'\n");
+	} elsif ($opts->{'mode'} eq 'element') {
+		usage("\nError: --mode 'element' was removed in v2.0. Use starfish cargotype to compare the cargo of elements\n");
+	} elsif ($opts->{'mode'} !~ m/^cap$/) {
+		usage("\nError: unrecognized option for --mode, must be 'cap'\n");
 	} 
 	usage("\nError: please provide file to --bed\n") if ((not defined $opts->{'bed'}) && ($opts->{'mode'} =~ m/^cap$|^element$/));
 	if (defined $opts->{'bed'}) {
@@ -657,10 +537,6 @@ sub Opts_check {
 	} elsif ($opts->{'type'} !~ m/^nucl$|^prot$/) {
 		usage("\nError: unrecognized option for --type, must be either 'nucl' or 'prot'\n");
 	} 
-	# and celement are restricted to nucleotide-based comparisons (--type nucl)
-	if (($opts->{'mode'} =~ m/^element$/) && ($opts->{'type'} =~ m/^prot$/)) {
-		usage("\nError: --mode 'element' is restricted to nucleotide-based comparisons of --type nucl\n");
-	}
 	if (defined $opts->{'group'}) {
 		usage("\nError: the file provided to --group does not exist\n") if (! -f $opts->{'group'});
 	}

@@ -27,7 +27,7 @@ TIP: If you set up ```starfish```'s command auto-completion, you can use the tab
 
 ## *Starship* classification framework
 
-*Starships* are currently classified into phylogenetic families that are named after the first element in that family to be described [Gluck-Thaler and Vogan 2024](https://academic.oup.com/nar/article/52/10/5496/7660083). Membership to a family is determined by placing a captain on the reference captain phylogeny (see ```starfish family```). Family IDs in the reference set end in "Family" (e.g., ```CephalusFamily```, or ```UndescribedFamily12``` for families without a described type element), so that they read unambiguously at the start of combined IDs such as ```CephalusFamily-sf0001```. The labels ```unassigned``` and ```no_family``` are statuses, not families, and carry no suffix. Each family is further subdivided into "subfamilies": monophyletic lineages of elements within a family that maintain approximately 80% nucleotide identity across 100% of the length of their mobilisation component, i.e., the captain and its termini (see ```starfish subfamily```). Subfamilies replace the element "naves" ("navis", singular) used in starfish v1, which were based on orthology relationships between captain YRs. Elements from the same subfamily typically have the same target site, although may carry different cargo. It is therefore useful to further group *Starships* based on pairwise similarities between their cargo sequences (see ```starfish sim``` and ```starfish group```). This lets you distinguish between elements piloted by closely related captains but that carry different cargo.
+*Starships* are currently classified into phylogenetic families that are named after the first element in that family to be described [Gluck-Thaler and Vogan 2024](https://academic.oup.com/nar/article/52/10/5496/7660083). Membership to a family is determined by placing a captain on the reference captain phylogeny (see ```starfish family```). Family IDs in the reference set end in "Family" (e.g., ```CephalusFamily```, or ```UndescribedFamily12``` for families without a described type element), so that they read unambiguously at the start of combined IDs such as ```CephalusFamily-sf0001```. The labels ```unassigned``` and ```no_family``` are statuses, not families, and carry no suffix. Each family is further subdivided into "subfamilies": monophyletic lineages of elements within a family that maintain approximately 80% nucleotide identity across 100% of the length of their mobilisation component, i.e., the captain and its termini (see ```starfish subfamily```). Subfamilies replace the element "naves" ("navis", singular) used in starfish v1, which were based on orthology relationships between captain YRs. Elements from the same subfamily typically have the same target site, although may carry different cargo. It is therefore useful to further group *Starships* based on pairwise similarities between their cargo sequences into cargotypes (see ```starfish cargotype``` and ```starfish group```). This lets you distinguish between elements piloted by closely related captains but that carry different cargo.
 
 | Superfamily | Family | Subfamily |
 |:---|:---|:---|
@@ -352,7 +352,7 @@ By default each assignment is also scored with 100 bootstrap replicates of the r
 ```
 usage: starfish dereplicate [args]
 
-situate element, site, and frag haplotypes in genomic regions using flanking orthologs.
+situate element, site, and frag region genotypes in genomic regions using flanking orthologs.
 
 Required:
 -e, --element       FILE   MCL-formatted group file with element IDs.
@@ -384,40 +384,40 @@ Required, with defaults:
 -d, --distance      INT    max length of up- and downstream sequence to search for
                            flanking OGs.
                            (in bp; default: 600000)
---emptyconstant     FLT    multiplier controlling max length of empty haplotypes
+--emptyconstant     FLT    multiplier controlling max length of empty region genotypes
                            at a region with respect to ref element.
                            (default: 2.0)
 --fragconstant      FLT    multiplier controlling max length of fragmented
-                           haplotypes at a region with respect to ref element.
+                           region genotypes at a region with respect to ref element.
                            (default: 2.0)
 --minrepeat         INT    min length of repeats to parse from --repeats.
                            (default: 250)
---mergecount        FLT    min fraction of haplotypes that must overlap between
+--mergecount        FLT    min fraction of region genotypes that must overlap between
                            2 regions to merge them.
                            (default: 0.5)
---mergelength       FLT    min fraction of bp overlap between two haplotypes to
+--mergelength       FLT    min fraction of bp overlap between two region genotypes to
                            consider them overlapping.
                            (default: 0.25)
 
 Optional:
 --repeats           FILE   2 column tsv: genome code, path to repeat GFF.
                            (repeats will be ignored when comparing flanks)
---maxfrag                  consider any empty haplotype with at least 
+--maxfrag                  consider any empty region genotype with at least 
                            1 element-associated OG as fragmented.
 --restrict                 do not use element-associated OGs for determining
                            region homology.
 -h, --help                 print more details and exit.
 ```
 
-This command enables the comparative analysis of elements, fragmented elements, and insertion sites across multiple individuals by grouping haplotypes into homologous genomic regions. 
+This command enables the comparative analysis of elements, fragmented elements, and insertion sites across multiple individuals by grouping region genotypes into homologous genomic regions. 
 
 First, the nearest ```--flanking``` gene ortholog groups within ```--distance``` bp of each element's upstream and downstream boundaries are retrieved and sequentially compared against each other. Ortholog groups present in a greater number of individuals will be prioritized. Similar sets of upstream and downstream orthologs are then grouped into homologous genomic regions, allowing for up to ```--mismatching``` missing or mismatching ortholog groups. The set of examined genes and ortholog groups can be further filtered by providing a ```--repeats``` file \(in which case any gene that overlaps with a repeat will be ignored\) and\/or by using the --restrict option \(ignores any ortholog group that is present at least once in an element\). 
 
-Each region is then used to search for other regions containing similar sets of gene ortholog groups. These new regions are labeled as either empty haplotypes, if the ortholog groups are all adjacent to each other, or fragmented haplotypes, if exactly one gap no longer than \(```--fragconstant``` * the longest element length\) separates the sets of upstream and downstream ortholog groups. Note that because only genes assigned to ortholog groups in the ```--orthologs``` file are examined, two ortholog groups may be considered adjacent even though intervening genes may exists between them. As a sanity check, the maximum allowed adjacency distance between two ortholog groups for a given region is \(```--emptyconstant``` * the longest element length\). To try and ensure that empty haplotypes do not represent fragmented elements, any empty haplotype containing at least 1 gene present in --tagged will be considered a fragmented haplotype. Using the ```--maxfrag``` option will add any ortholog group present at least once in an element to ```--tagged```. 
+Each region is then used to search for other regions containing similar sets of gene ortholog groups. These new regions are labeled as either empty region genotypes, if the ortholog groups are all adjacent to each other, or fragmented region genotypes, if exactly one gap no longer than \(```--fragconstant``` * the longest element length\) separates the sets of upstream and downstream ortholog groups. Note that because only genes assigned to ortholog groups in the ```--orthologs``` file are examined, two ortholog groups may be considered adjacent even though intervening genes may exists between them. As a sanity check, the maximum allowed adjacency distance between two ortholog groups for a given region is \(```--emptyconstant``` * the longest element length\). To try and ensure that empty region genotypes do not represent fragmented elements, any empty region genotype containing at least 1 gene present in --tagged will be considered a fragmented region genotype. Using the ```--maxfrag``` option will add any ortholog group present at least once in an element to ```--tagged```. 
 
-To ensure some level of mutual exclusivity between regions, all haplotypes from all regions are compared against each other to identify overlapping haplotypes, where haplotypes are considered overlapping if at least ```--mergelength``` fraction of at least one haplotype's bp coordinates overlap with the other. Regions are then merged together if at least ```--mergecount``` fraction of haplotypes within at least 1 region are overlapping. 
+To ensure some level of mutual exclusivity between regions, all region genotypes from all regions are compared against each other to identify overlapping region genotypes, where region genotypes are considered overlapping if at least ```--mergelength``` fraction of at least one region genotype's bp coordinates overlap with the other. Regions are then merged together if at least ```--mergecount``` fraction of region genotypes within at least 1 region are overlapping. 
 
-Predicted insertion sites from the ```--stats``` file are cross-referenced against the list of empty and fragmented haplotypes and labeled as 'validated' if they overlap. A single reference element per homologous region will be chosen for each element family present in that region, prioritizing elements with flank boundaries and validated insertion sites. If a BED file with unaffiliated captain genes tagged as 'tyr' in the 5th field is provided, the coordinates of these genes will specifically be linked to particular fragmented haplotypes because these haplotypes may represent an unannotated or fragmented element. 
+Predicted insertion sites from the ```--stats``` file are cross-referenced against the list of empty and fragmented region genotypes and labeled as 'validated' if they overlap. A single reference element per homologous region will be chosen for each element family present in that region, prioritizing elements with flank boundaries and validated insertion sites. If a BED file with unaffiliated captain genes tagged as 'tyr' in the 5th field is provided, the coordinates of these genes will specifically be linked to particular fragmented region genotypes because these region genotypes may represent an unannotated or fragmented element. 
 
 Note that only genomes with genes present in ```--orthologs``` can be analyzed with this command. For best practices, ```--orthologs``` should be a file of low-copy number orthologs and it is recommended that users experiment with different ```--orthologs``` files and different ```--flanking``` and ```--mismatching``` values to ensure consistency across different parameter settings. 
 
@@ -427,10 +427,12 @@ Note that only genomes with genes present in ```--orthologs``` can be analyzed w
 ```
 usage: starfish sim [args]
 
-calculate k-mer similarity between captains or elements.
+calculate k-mer similarity between captains.
  
 Required:
--m, --mode          STR    what features to compare, either 'cap' or 'element'.
+-m, --mode          STR    what features to compare. only 'cap' is supported:
+                           'element' was removed in v2.0, compare element
+                           cargo with starfish cargotype instead.
 -t, --type          STR    sequence type to compare, either 'nucl' or 'prot'.
 -b, --bed           FILE   BED file with feature coordinates of mobile elements.
 -x, --prefix        STR    prefix for naming all output files.
@@ -452,13 +454,11 @@ Optional:
 -d, --dereplicated  FILE   dereplicated.txt file.
                            (output by starfish dereplicate)
 -g, --group         FILE   MCL-formatted group file with elementIDs.
--F, --feat          FILE   elements.feat file.
-                           (output by starfish summarize; if -m element)
 -r, --restrict      FILE   file where each row contains tab-separated regionIDs.
 -h, --help                 print more details and exit.
 ```
 
-This command facilitates pairwise k-mer comparisons between captain sequences or full length element sequences using ```sourmash noabund```. Comparisons can either be based on nucleotide or predicted amino acid sequences, but ```--mode element``` is restricted to nucleotide-based comparisons only. All possible comparisons will be printed out, even those with 0% similarity. Providing a ```--restrict``` file will restrict comparisons to only those regionIDs listed together on the same line
+This command facilitates pairwise k-mer comparisons between captain sequences using ```sourmash noabund```. Comparisons can either be based on nucleotide or predicted amino acid sequences. ```--mode element```, which compared whole elements by k-mers to define haplotypes, was removed in v2.0: use ```starfish cargotype``` to compare the cargo of elements instead. All possible comparisons will be printed out, even those with 0% similarity. Providing a ```--restrict``` file will restrict comparisons to only those regionIDs listed together on the same line
 
 ## ```subfamily```
 ```
@@ -522,6 +522,60 @@ All regions are oriented 5' to 3' with respect to the captain, so elements on ei
 Elements are only ever compared with other elements of the same family. All elements with a captain are reported in the ```.elements.tsv``` file, including those that were not compared, so that no element is silently dropped: elements with no entry in ```--family``` are labeled 'unassigned'; elements whose region could not be retrieved are labeled 'failed', with the reason.
 
 Alignments are calculated with ```blastn```. For each pair, the highest scoring set of non-overlapping alignments on a single strand is retained, and identity and coverage are calculated across that set. Pairwise measurements are written to a ```.pairs.tsv``` file, and similarity scores for ```starfish group``` to a ```.sim``` file, in which a pair only scores if both sequences are covered by at least ```--mincov```. Every element is also compared with itself, so an element with no similarity to any other element is still grouped, as a subfamily of its own.
+
+## ```cargotype```
+```
+usage: starfish cargotype [args]
+
+calculate pairwise similarity between the cargo of full length elements.
+
+Required:
+-b, --bed           FILE   BED file with feature coordinates of mobile elements.
+                           (output by starfish summarize)
+-a, --assembly      FILE   2 column tsv: genomeID, path to assembly FASTA.
+-g, --group         FILE   2 column tsv: elementID or captainID, groupID.
+                           only elements in the same group are compared.
+                           use subfamilyIDs to compare elements within
+                           subfamilies (recommended), or familyIDs to compare
+                           elements within families.
+-x, --prefix        STR    prefix for naming all output files.
+-o, --outdir        DIR    output directory.
+
+Required, with defaults:
+--minlength         INT    min length in bp of an element to compare.
+                           (default: 15000)
+--pid               INT    min perc identity of a local alignment for it to
+                           count towards identity and coverage.
+                           (default: 80)
+--hsp               INT    min length in bp of a local alignment for it to
+                           count towards identity and coverage.
+                           (default: 100)
+--mincov            FLT    min coverage of both sequences in a pair for that
+                           pair to receive a nonzero score in the .sim file.
+                           every element is also compared with itself, so an
+                           element with no similarity to any other element is
+                           still grouped, as a cargotype of its own.
+                           (default: 0.80)
+--nucmeropts        STR    options to pass to nucmer.
+                           (default: '--maxmatch')
+-T, --threads       INT    number of threads.
+                           (default: 1)
+
+Optional:
+-t, --tempdir       DIR    directory for writing temporary files.
+                           (default: --outdir)
+-h, --help                 print more details and exit.
+```
+
+Cargotypes are groups of full length elements within a subfamily that share extensive and meaningful similarity across their entire cargo region: elements of the same cargotype share >= 80% nucleotide identity across local alignments totalling >= 80% reciprocal coverage of their cargo. Cargotypes replace the k-mer based element haplotypes of starfish v1 (```starfish sim --mode element```); the term haplotype now only describes near identical copies of the same element, and is not computed by starfish. This command does not assign cargotypes itself: it measures pairwise nucleotide identity and coverage between the cargo of elements in the same group, and writes those measurements for a grouping tool (e.g., ```starfish group```) to cluster.
+
+The cargo of an element is all DNA between the captain stop codon and the 3' terminus of the element, oriented 5' to 3' with respect to the captain so that elements on either strand are directly comparable. The 3' terminus is not trimmed. Only full length elements, i.e., elements with boundaries beyond their captain and at least ```--minlength``` bp long, are compared.
+
+Elements are only ever compared with other elements of the same group, as given by ```--group```. Providing subfamilyIDs (recommended) compares elements within subfamilies; providing familyIDs compares elements within families. All elements with a captain are reported in the ```.elements.tsv``` file, including those that were not compared, so that no element is silently dropped: elements whose cargo could not be compared are labeled 'failed', with the reason (e.g., 'no_group', 'no_element_boundaries', 'element_shorter_than_minlength').
+
+**Nested elements.** Any element whose coordinates lie entirely within the cargo of another element is masked with Ns in that element's cargo, and masked bases are excluded from both its cargo length and its coverage. An element that carries a nested element is therefore compared on its own cargo only, and will be placed in the same cargotype as an otherwise identical element that lacks the nested element. Nested elements are compared separately, as elements in their own right. The IDs of the nested elements in each element's cargo and the number of masked bases are reported in the ```.elements.tsv``` file, so that elements of the same cargotype that differ by a nested insertion can still be told apart.
+
+All cargo sequences of a group are aligned against each other with ```nucmer``` (```--maxmatch``` by default, so that identical or repeated cargo is not missed). For each pair, local alignments with at least ```--pid``` identity and ```--hsp``` bp are accepted greedily, best first, skipping any that overlap an already accepted alignment in either sequence, so that no base is counted twice; alignments on both strands are considered, so that an inverted stretch of cargo still counts. Identity is the length weighted mean identity of the accepted alignments, and coverage is the fraction of each cargo's unmasked bases they cover. Pairwise measurements are written to a ```.pairs.tsv``` file, and similarity scores for ```starfish group``` to a ```.sim``` file, in which a pair only scores if both cargos are covered by at least ```--mincov```. Every element is also compared with itself, so an element with no similarity to any other element is still grouped, as a cargotype of its own.
 
 ## ```group```
 ```
@@ -907,7 +961,7 @@ Required, if --mode region or element:
 Required, if --mode region (all output by starfish dereplicate):
 -r, --regions       FILE   regions.txt file.
 -d, --dereplicated  FILE   dereplicated.txt file.
--j, --jaccard       FILE   haplotype_jaccard.sim file.
+-j, --jaccard       FILE   region_genotype_jaccard.sim file.
 
 Required, if --mode element or schematic
 -l, --list          FILE   1 column of elementID(s) to visualize.
@@ -927,10 +981,10 @@ Optional:
                            (e.g., output by /utils/seq-gc.sh)
 --tags              FILE   2 column tsv: geneID, gene tag.
                            (tags in --bed have priority)
---dedup                    only visualize non-redundant empty haplotypes.
+--dedup                    only visualize non-redundant empty region genotypes.
                            (useful if visualizing many genomes)
 --featureID                label all gene models with their featureID.
---regionOrder              arrange haplotypes as they appear in the regions file.
+--regionOrder              arrange region genotypes as they appear in the regions file.
                            (for --mode region only)
 --nocap                    parse all elements, even if they do not have a captain
 --force                    force all steps even if output already exists.
