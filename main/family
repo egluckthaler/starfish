@@ -29,7 +29,7 @@ Required, with defaults:
 -l, --minLWR      FLT    minimum likelihood weight needed to call a family.
                          (default: 0.9)
 -c, --minCov      FLT    minimum fraction of reference alignment columns a
-                         query must cover to be placed. (default: 0.5)
+                         query must cover to be placed. (default: 0.3)
 -s, --support     INT    bootstrap replicates used to score each assignment.
                          0 turns the bootstrap off. (default: 100)
 -T, --threads     INT    number of threads to use for parallel processes.
@@ -40,7 +40,6 @@ Optional:
                          (default: no_family)
 --graft                  also write <prefix>.placed.newick, the reference tree
                          with queries grafted onto their best placements.
---noDistant              do not flag queries far from all references.
 -f, --force              force all steps, instead of skipping if output already exists.
 -h, --help               print more details and exit.
 
@@ -68,7 +67,6 @@ main: {
 		'threads|T=i',
 		'noFamilyLabel=s',
 		'graft',
-		'noDistant|nodistant',
 		'force|f',
 		'h|help');
 	Opts_check(\%opts);
@@ -189,9 +187,8 @@ support        $opts{support} bootstrap replicates\n\n";
 		if (! -f $perQueryFile || -z $perQueryFile || $opts{'force'} == 1) {
 			$datestring = localtime();
 			print "[$datestring] assigning families to placements with gappa examine assign..\n";
-			my $distant = (defined $opts{'noDistant'}) ? "" : "--distant-label";
 			my $outgroup = (-f $ref{'outgroup'} && ! -z $ref{'outgroup'}) ? "--root-outgroup $ref{outgroup}" : "";
-			my ($failCheck) = system("gappa examine assign --jplace-path $jplace --taxon-file $ref{taxonomy} $outgroup --per-query-results $distant --threads $opts{threads} --out-dir $workdir --file-prefix $PREFIX. --allow-file-overwriting > $workdir/$PREFIX.gappa.log 2>&1");
+			my ($failCheck) = system("gappa examine assign --jplace-path $jplace --taxon-file $ref{taxonomy} $outgroup --per-query-results --distant-label --threads $opts{threads} --out-dir $workdir --file-prefix $PREFIX. --allow-file-overwriting > $workdir/$PREFIX.gappa.log 2>&1");
 			$datestring = localtime();
 			if ($failCheck != 0) { die "\n\n[$datestring] error: could not execute gappa examine assign on commandline, see $workdir/$PREFIX.gappa.log, exiting..\n$!\n";}
 		} else {
@@ -749,7 +746,7 @@ sub Opts_check {
 		usage("\nError: --support must be 0 or a positive integer\n");
 	}
 	if (not defined $opts->{'minCov'}) {
-		$opts->{'minCov'} = 0.5;
+		$opts->{'minCov'} = 0.3;
 	} elsif ($opts->{'minCov'} < 0 || $opts->{'minCov'} > 1) {
 		usage("\nError: --minCov must be between 0 and 1\n");
 	}

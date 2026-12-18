@@ -85,6 +85,10 @@ main: {
 	my @commandlines = ("metaeuk", "hmmsearch", "bedtools");
 	Commandline_check(\@commandlines);
 
+	# the captain references moved to db/legacy/ in v2.0; point users at the current set
+	Legacy_ref_check($opts{'profile'}, "captainRefs_1028.hmm");
+	Legacy_ref_check($opts{'proteins'}, "captainRefs_1028.fasta");
+
 	print "Key parameters:
 metaeuk        $opts{metaeukopts}
 hmmsearch      $opts{hmmsearchopts}\n\n";
@@ -378,6 +382,16 @@ sub Parse_overlap_gff {
 		}
 	}	
 	return(\%idConversions);	
+}
+
+sub Legacy_ref_check {
+	my ($file, $replacement) = @_;
+	return() if (!defined $file);
+	my ($name) = basename($file);
+	my %legacy = ('YRsuperfams.p1-512.hmm' => 1, 'YRsuperfamRefs.faa' => 1);
+	return() if (not exists $legacy{$name});
+	my $datestring = localtime();
+	print "[$datestring] warning: $name is the legacy captain reference, kept in db/legacy/ for reproducibility. The current reference is db/captainRefs/$replacement\n";
 }
 
 sub Print_filtered_hmm_hits {
