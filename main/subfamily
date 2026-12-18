@@ -48,6 +48,9 @@ Required, with defaults:
                            (default: 100)
 --mincov            FLT    min coverage of both sequences in a pair for that
                            pair to receive a nonzero score in the .sim file.
+                           every element is also compared with itself, so an
+                           element with no similarity to any other element is
+                           still grouped, as a subfamily of its own.
                            (default: 0.95)
 -T, --threads       INT    number of threads.
                            (default: 1)

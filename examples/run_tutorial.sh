@@ -213,7 +213,9 @@ element_finder(){
     # (the only option for captains with no element boundaries) and --region spacer are alternatives
     sf subfamily subfamily -T "$THREADS" -b elementFinder/macpha6.elements.bed -a ome2assembly.txt -f elementFinder/macpha6_elements.family.txt -r downstream -x macpha6 -o elementFinder/
 
-    # group elements into subfamilies: >= 80% identity across >= 95% of both sequences
+    # group elements into subfamilies: >= 80% identity across >= 95% of both sequences.
+    # elements with no similarity to any other element each become a subfamily of their own,
+    # because starfish subfamily compares every element with itself
     sf group_subfamily group -m mcl -s elementFinder/macpha6.subfamily.downstream.sim -i sf -o elementFinder/ -t 0.8
 
     # group elements into haplotypes based on pairwise k-mer similarities
