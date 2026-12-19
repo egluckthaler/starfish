@@ -17,7 +17,7 @@ sub usage {
 	my $usage = qq/
 usage: starfish dereplicate [args]
 
-situate element, site, and frag haplotypes in genomic regions using flanking orthologs.
+situate element, site, and frag region genotypes in genomic regions using flanking orthologs.
 
 Required:
 -e, --element       FILE   MCL-formatted group file with element IDs.
@@ -49,25 +49,25 @@ Required, with defaults:
 -d, --distance      INT    max length of up- and downstream sequence to search for
                            flanking OGs.
                            (in bp; default: 600000)
---emptyconstant     FLT    multiplier controlling max length of empty haplotypes
+--emptyconstant     FLT    multiplier controlling max length of empty region genotypes
                            at a region with respect to ref element.
                            (default: 2.0)
 --fragconstant      FLT    multiplier controlling max length of fragmented
-                           haplotypes at a region with respect to ref element.
+                           region genotypes at a region with respect to ref element.
                            (default: 2.0)
 --minrepeat         INT    min length of repeats to parse from --repeats.
                            (default: 250)
---mergecount        FLT    min fraction of haplotypes that must overlap between
+--mergecount        FLT    min fraction of region genotypes that must overlap between
                            2 regions to merge them.
                            (default: 0.5)
---mergelength       FLT    min fraction of bp overlap between two haplotypes to
+--mergelength       FLT    min fraction of bp overlap between two region genotypes to
                            consider them overlapping.
                            (default: 0.25)
 
 Optional:
 --repeats           FILE   2 column tsv: genome code, path to repeat GFF.
                            (repeats will be ignored when comparing flanks)
---maxfrag                  consider any empty haplotype with at least 
+--maxfrag                  consider any empty region genotype with at least 
                            1 element-associated OG as fragmented.
 --restrict                 do not use element-associated OGs for determining
                            region homology.
@@ -242,7 +242,7 @@ main: {
 
 		$datestring = localtime();
 		my $failedFlankCount =  scalar(keys %{$element2feat}) - scalar(keys %{$element2og});
-		print "[$datestring] failed to retrieve the flanking haplotypes of $failedFlankCount elements with fewer than ". ($opts{'flanking'} - $opts{'mismatching'}) ." OGs on at least one flank\n";
+		print "[$datestring] failed to retrieve the flanking region genotypes of $failedFlankCount elements with fewer than ". ($opts{'flanking'} - $opts{'mismatching'}) ." OGs on at least one flank\n";
 
 		# compare the OGs flanking each element
 		# structured: {regionGroupID} = \@elementIDs
@@ -262,7 +262,7 @@ main: {
 	########################################
 	
 		$datestring = localtime();
-		print "[$datestring] searching for haplotypes missing element insertions but with homology to region groups..\n";
+		print "[$datestring] searching for region genotypes missing element insertions but with homology to region groups..\n";
 		
 		# determine the minimum number of flanking OGs for empty regions
 		# because we parse these regions as a consecutive string, the max flank and min flank will be 2x the user-submitted specification
@@ -299,14 +299,14 @@ main: {
 		$emptyHaplotypeCount = $emptyHaplotypeCount - $taggedHaplotypeCount;
 			
 		$datestring = localtime();
-		print "[$datestring] found $emptyHaplotypeCount empty haplotypes distributed across ".scalar(keys(%{$region2empty}))." homologous region groups..\n";
+		print "[$datestring] found $emptyHaplotypeCount empty region genotypes distributed across ".scalar(keys(%{$region2empty}))." homologous region groups..\n";
 		
 	#############################################
 	#### PARSE FRAGMENTED HOMOLOGOUS REGIONS ####
 	#############################################
 	
 		$datestring = localtime();
-		print "[$datestring] searching for fragmented haplotypes missing element insertions but with homology to known region groups..\n";
+		print "[$datestring] searching for fragmented region genotypes missing element insertions but with homology to known region groups..\n";
 		
 		# for each gene that has an OG in the element flanks, find the up and downstream OG string (max --flanking)
 		# structured: {gene}{up/down} = \@OGs, \@coords, $contigID
@@ -321,14 +321,14 @@ main: {
 		my ($region2fragmented, $fragHaplotypeCount) = Group_homologous_fragmented_regions_by_ogs(\%gene2pos, $og2gene, $element2og, $element2feat, $contig2element, $region2element, $region2empty, $region2taggedFrags, $gene2neighboringOGsHalf, $opts{'separator'}, $minFlankingOGsEmpty, $opts{'fragconstant'});
 		
 		$datestring = localtime();
-		print "[$datestring] found $fragHaplotypeCount fragmented haplotypes across ".scalar(keys(%{$region2fragmented}))." homologous region groups..\n";
+		print "[$datestring] found $fragHaplotypeCount fragmented region genotypes across ".scalar(keys(%{$region2fragmented}))." homologous region groups..\n";
 
 	###################################################
 	#### MERGE REGIONS WITH OVERLAPPING HAPLOTYPES ####
 	###################################################
 	
 		$datestring = localtime();
-		print "[$datestring] merging regions where >=".($opts{'mergecount'} * 100)."% of empty or frag haplotypes overlap by >=".($opts{'mergelength'} * 100)."% of their length..\n";
+		print "[$datestring] merging regions where >=".($opts{'mergecount'} * 100)."% of empty or frag region genotypes overlap by >=".($opts{'mergelength'} * 100)."% of their length..\n";
 
 		($region2element, $region2empty, $region2fragmented, $singletonMemberGroupCount, $multiMemberGroupCount, $emptyHaplotypeCount, $fragHaplotypeCount) = Merge_regions_by_haplotype($region2element, $region2empty, $region2fragmented, $opts{'mergecount'}, $opts{'mergelength'});
 
@@ -340,8 +340,8 @@ main: {
 		my $emptyHaploRegionCount = scalar(keys(%{$region2empty}));
 		my $fragHaploRegionCount = scalar(keys(%{$region2fragmented}));
 		print "[$datestring] after merging: grouped element flanks into ".scalar(keys %{$region2element})." homologous region groups, where $multiMemberGroupCount region groups have >1 element and $singletonMemberGroupCount have 1\n";
-		print "[$datestring] after merging: found $emptyHaplotypeCount empty haplotypes distributed across $emptyHaploRegionCount homologous region groups..\n";
-		print "[$datestring] after merging: found $fragHaplotypeCount fragmented haplotypes across $fragHaploRegionCount homologous region groups..\n";
+		print "[$datestring] after merging: found $emptyHaplotypeCount empty region genotypes distributed across $emptyHaploRegionCount homologous region groups..\n";
+		print "[$datestring] after merging: found $fragHaplotypeCount fragmented region genotypes across $fragHaploRegionCount homologous region groups..\n";
 
 
 	########################
@@ -351,12 +351,12 @@ main: {
 		# validate the insertion sites: make sure that regions that contain both an empty insertion site AND a starship element are also validated, should happen based on how hashes are iterated through
 		# structured: {regionID}{siteID} = siteContigID
 		$datestring = localtime();
-		print "[$datestring] cross-referencing the coordinates of ".scalar(keys %{$site2feat})." element insertion sites with empty and fragmented haplotypes..\n";
+		print "[$datestring] cross-referencing the coordinates of ".scalar(keys %{$site2feat})." element insertion sites with empty and fragmented region genotypes..\n";
 		
 		my ($region2validatedSites, $validatedSiteCount) = Validate_insertion_sites($element2site, $region2element, $region2empty, $region2fragmented, $site2feat, $element2feat);
 		
 		$datestring = localtime();
-		print "[$datestring] validated $validatedSiteCount insertion sites found inside empty and fragmented haplotypes\n";
+		print "[$datestring] validated $validatedSiteCount insertion sites found inside empty and fragmented region genotypes\n";
 
 	#######################
 	#### VALIDATE TYRS ####
@@ -365,12 +365,12 @@ main: {
 		# validate the location: make sure that regions that contain both an empty insertion site AND a starship element are also validated, should happen based on how hashes are iterated through
 		# structured: {regionID}{tyrID} = contigID
 		$datestring = localtime();
-		print "[$datestring] cross-referencing the coordinates of ".scalar(keys %{$tyr2feat})." tyrs not associated with elements with the coordinates of fragmented haplotypes..\n";
+		print "[$datestring] cross-referencing the coordinates of ".scalar(keys %{$tyr2feat})." tyrs not associated with elements with the coordinates of fragmented region genotypes..\n";
 		
 		my ($region2validatedTyr, $validatedTyrCount) = Cross_reference_tagged_genes($region2fragmented, $tyr2feat);
 		
 		$datestring = localtime();
-		print "[$datestring] found $validatedTyrCount tyrs inside fragmented haplotypes\n";
+		print "[$datestring] found $validatedTyrCount tyrs inside fragmented region genotypes\n";
 
 	#####################
 	#### DEREPLICATE ####
@@ -439,8 +439,8 @@ main: {
 		# get a sense for how different regions are related to one another by calculating the mean jaccard distance between each region
 		# structured: {$region1}{$region2} = medianSim
 		$datestring = localtime();
-		print "[$datestring] calculating median Jaccard similarity between all haplotypes and all regions..\n";
-		my $haploJaccardOutfile = "$opts{'outdir'}/$PREFIX.fog$opts{'flanking'}.d$opts{'distance'}.m$opts{'mismatching'}.haplotype_jaccard.sim";
+		print "[$datestring] calculating median Jaccard similarity between all region genotypes and all regions..\n";
+		my $haploJaccardOutfile = "$opts{'outdir'}/$PREFIX.fog$opts{'flanking'}.d$opts{'distance'}.m$opts{'mismatching'}.region_genotype_jaccard.sim";
 		my $regionJaccardOutfile = "$opts{'outdir'}/$PREFIX.fog$opts{'flanking'}.d$opts{'distance'}.m$opts{'mismatching'}.region_jaccard.sim";
 		Print_median_Jaccard_sim($haplotype2OGs, $haploJaccardOutfile, $regionJaccardOutfile);
 
@@ -613,10 +613,10 @@ sub Print_summary_report {
 		$multiCount++ if (($omesWithElement > 1) && (($omesWithEmpty == 0) && ($omesWithFrag == 0)));
 	}	
 	my $datestring = localtime();					
-	print "[$datestring] found $singletonEmptyCount regions with 1 element and >=1 empty\/fragmented haplotype\n";
-	print "[$datestring] found $multiEmptyCount regions with >1 element and >=1 empty\/fragmented haplotype\n";
-	print "[$datestring] found $singletonCount regions with 1 element and 0 empty\/fragmented haplotypes\n";
-	print "[$datestring] found $multiCount regions with >1 element and 0 empty\/fragmented haplotypes\n";
+	print "[$datestring] found $singletonEmptyCount regions with 1 element and >=1 empty\/fragmented region genotype\n";
+	print "[$datestring] found $multiEmptyCount regions with >1 element and >=1 empty\/fragmented region genotype\n";
+	print "[$datestring] found $singletonCount regions with 1 element and 0 empty\/fragmented region genotypes\n";
+	print "[$datestring] found $multiCount regions with >1 element and 0 empty\/fragmented region genotypes\n";
 	return($singletonEmptyCount, $multiEmptyCount, $singletonCount, $multiCount);
 }
 
@@ -653,7 +653,7 @@ sub Homologous_region_sanity_check {
 sub Print_median_Jaccard_sim {
 	my ($haplotype2OGs, $haploJaccardOutfile, $regionJaccardOutfile) = @_;
 	my $haplotypeOUT = Open_FH($haploJaccardOutfile);
-	print $haplotypeOUT "#queryRegion\ttargetRegion\tqueryHaplotype\ttargetHaplotype\tjaccardSim\n";
+	print $haplotypeOUT "#queryRegion\ttargetRegion\tqueryRegionGenotype\ttargetRegionGenotype\tjaccardSim\n";
 	my $regionOUT = Open_FH($regionJaccardOutfile);
 	print $regionOUT "#queryRegion\ttargetRegion\tmedianJaccardSim\n";
 

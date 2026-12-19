@@ -63,8 +63,12 @@ EXPECT_DEREPLICATE="found 5 regions with at least 1 cross-referenced element-ins
 EXPECT_ELEMENTS=7
 EXPECT_FAMILIES="AnankeFamily:1 CephalusFamily:6"        # familyID:count, sorted by familyID
 EXPECT_SUBFAMILY_ELEMENTS="compared:7"            # 'status:count' in the subfamily .elements.tsv, sorted by status
-EXPECT_SUBFAMILYHAP_REGIONS="5 sf0001-hap0001
-1 sf0002-hap0002"                                 # 'count subfamilyHapID' lines; empty = report only
+EXPECT_CARGOTYPE_ELEMENTS="compared:7"            # 'status:count' in the cargotype .elements.tsv, sorted by status
+EXPECT_CARGOTYPE_REGIONS="2 CephalusFamily-sf0001-ct0001
+1 AnankeFamily-sf0002-ct0005
+1 CephalusFamily-sf0001-ct0002
+1 CephalusFamily-sf0001-ct0003
+1 CephalusFamily-sf0001-ct0004"                   # 'count famSubfamCargotypeID' lines; empty = report only
 
 ## parse options
 THREADS=2
@@ -220,17 +224,25 @@ element_finder(){
     # because starfish subfamily compares every element with itself
     sf group_subfamily group -m mcl -s elementFinder/macpha6.subfamily.downstream.sim -i sf -o elementFinder/ -t 0.8
 
-    # group elements into haplotypes based on pairwise k-mer similarities
-    sf sim sim -m element -t nucl -b elementFinder/macpha6.elements.bed -x macpha6 -o elementFinder/ -a ome2assembly.txt
-    sf group group -m mcl -s elementFinder/macpha6.element.nucl.sim -i hap -o elementFinder/ -t 0.05
+    # list the subfamily of each element, to restrict cargotype comparisons to elements of the same subfamily
+    awk '{ for (i = 2; i <= NF; i++) print $i"\t"$1 }' elementFinder/macpha6.subfamily.downstream.I1.5.mcl > elementFinder/macpha6_elements.subfamily.txt
 
-    # merge subfamilies with haplotypes
-    "$STARFISHDIR/aux/mergeGroupfiles.pl" -t elementFinder/macpha6.subfamily.downstream.I1.5.mcl -q elementFinder/macpha6.element.nucl.I1.5.mcl > elementFinder/macpha6.element.subfamily-hap.mcl
-    awk '{ for (i = 2; i <= NF; i++) print $i"\t"$1 }' elementFinder/macpha6.element.subfamily-hap.mcl > elementFinder/macpha6.element.subfamily-hap.txt
+    # measure pairwise identity and coverage across the cargo of elements within each subfamily.
+    # nested elements are masked in the cargo of the element that contains them
+    sf cargotype cargotype -T "$THREADS" -b elementFinder/macpha6.elements.bed -a ome2assembly.txt -g elementFinder/macpha6_elements.subfamily.txt -x macpha6 -o elementFinder/
 
-    # add family and subfamily-haplotype to the element metadata
-    join -t$'\t' -1 1 -2 2 <(sort -t$'\t' -k1,1 elementFinder/macpha6.element.subfamily-hap.txt | grep -P '_e|_s') <(sort -t$'\t' -k2,2 elementFinder/macpha6.elements.feat) | awk -F'\t' '{print}' > elementFinder/macpha6.elements.temp.feat
-    echo -e "#elementID\tfamilyID\tsubfamilyHapID\tcontigID\tcaptainID\telementBegin\telementEnd\telementLength\tstrand\tboundaryType\temptySiteID\temptyContig\temptyBegin\temptyEnd\temptySeq\tupDR\tdownDR\tDRedit\tupTIR\tdownTIR\tTIRedit\tnestedInside\tcontainNested" > elementFinder/macpha6.elements.ann.feat
+    # group elements into cargotypes: >= 80% identity across local alignments covering >= 80% of both cargos
+    sf group_cargotype group -m mcl -s elementFinder/macpha6.cargotype.sim -i ct -o elementFinder/ -t 0.8
+
+    # merge family, subfamily and cargotype into a single ID, e.g. CephalusFamily-sf0001-ct0001
+    awk -F'\t' '{ members[$2] = members[$2] "\t" $1 } END { for (f in members) print f members[f] }' elementFinder/macpha6_elements.family.txt > elementFinder/macpha6.element.family.mcl
+    "$STARFISHDIR/aux/mergeGroupfiles.pl" -t elementFinder/macpha6.subfamily.downstream.I1.5.mcl -q elementFinder/macpha6.cargotype.I1.5.mcl > elementFinder/macpha6.element.subfamily-cargotype.mcl
+    "$STARFISHDIR/aux/mergeGroupfiles.pl" -t elementFinder/macpha6.element.family.mcl -q elementFinder/macpha6.element.subfamily-cargotype.mcl > elementFinder/macpha6.element.famSubfamCargotype.mcl
+    awk '{ for (i = 2; i <= NF; i++) print $i"\t"$1 }' elementFinder/macpha6.element.famSubfamCargotype.mcl > elementFinder/macpha6.element.famSubfamCargotype.txt
+
+    # add family and family-subfamily-cargotype to the element metadata
+    join -t$'\t' -1 1 -2 2 <(sort -t$'\t' -k1,1 elementFinder/macpha6.element.famSubfamCargotype.txt | grep -P '_e|_s') <(sort -t$'\t' -k2,2 elementFinder/macpha6.elements.feat) | awk -F'\t' '{print}' > elementFinder/macpha6.elements.temp.feat
+    echo -e "#elementID\tfamilyID\tfamSubfamCargotypeID\tcontigID\tcaptainID\telementBegin\telementEnd\telementLength\tstrand\tboundaryType\temptySiteID\temptyContig\temptyBegin\temptyEnd\temptySeq\tupDR\tdownDR\tDRedit\tupTIR\tdownTIR\tTIRedit\tnestedInside\tcontainNested" > elementFinder/macpha6.elements.ann.feat
     join -t$'\t' -1 1 -2 1 <(sort -t$'\t' -k1,1 elementFinder/macpha6_elements.family.txt | grep -P '_e|_s' | cut -f1,2) <(sort -t$'\t' -k1,1 elementFinder/macpha6.elements.temp.feat) | awk -F'\t' '{print}' >> elementFinder/macpha6.elements.ann.feat
 
     # visualize nucmer alignments of elements against their empty sites with circos
@@ -252,16 +264,16 @@ region_finder(){
     "$STARFISHDIR/aux/filterOG.pl" -O ann/macph6.gene2og.mcl -a 1 -c 5 -o ann/
 
     # dereplicate to identify independently segregating element insertions
-    sf dereplicate dereplicate -e elementFinder/macpha6.element.subfamily-hap.mcl -t regionFinder/unaffiliated_tyrs.bed -F elementFinder/macpha6.elements.feat -S elementFinder/macpha6.elements.named.stats -O ann/macph6.gene2og.a1.c5.txt -g ome2gff.txt -x macpha6 -o regionFinder/ --flanking 3 --mismatching 1
+    sf dereplicate dereplicate -e elementFinder/macpha6.element.famSubfamCargotype.mcl -t regionFinder/unaffiliated_tyrs.bed -F elementFinder/macpha6.elements.feat -S elementFinder/macpha6.elements.named.stats -O ann/macph6.gene2og.a1.c5.txt -g ome2gff.txt -x macpha6 -o regionFinder/ --flanking 3 --mismatching 1
 
-    # count the number of regions each subfamily-haplotype is found in
-    grep -v '#' regionFinder/macpha6.fog3.d600000.m1.dereplicated.txt | cut -f2 | sort | uniq -c | perl -pe 's/ +//' | sort -k1,1nr > regionFinder/macpha6.subfamily-hap.region_counts.txt
-    cat regionFinder/macpha6.subfamily-hap.region_counts.txt
+    # count the number of regions each family-subfamily-cargotype is found in
+    grep -v '#' regionFinder/macpha6.fog3.d600000.m1.dereplicated.txt | cut -f2 | sort | uniq -c | perl -pe 's/ +//' | sort -k1,1nr > regionFinder/macpha6.famSubfamCargotype.region_counts.txt
+    cat regionFinder/macpha6.famSubfamCargotype.region_counts.txt
 
-    # visualize haplotype alignments within each region with gggenomes
+    # visualize region genotype alignments within each region with gggenomes
     if [[ $SKIPVIZ -eq 0 ]]; then
         mkdir locusViz
-        sf locus-viz locus-viz -T "$THREADS" -m region -a ome2assembly.txt -b elementFinder/macpha6.elements.bed -x macpha6 -o locusViz/ -A nucmer -r regionFinder/macpha6.fog3.d600000.m1.regions.txt -d regionFinder/macpha6.fog3.d600000.m1.dereplicated.txt -j regionFinder/macpha6.fog3.d600000.m1.haplotype_jaccard.sim -g ome2consolidatedGFF.txt --tags geneFinder/macpha6_tyr.filt_intersect.ids --gc macpha6.assemblies.gcContent_w1000.bed
+        sf locus-viz locus-viz -T "$THREADS" -m region -a ome2assembly.txt -b elementFinder/macpha6.elements.bed -x macpha6 -o locusViz/ -A nucmer -r regionFinder/macpha6.fog3.d600000.m1.regions.txt -d regionFinder/macpha6.fog3.d600000.m1.dereplicated.txt -j regionFinder/macpha6.fog3.d600000.m1.region_genotype_jaccard.sim -g ome2consolidatedGFF.txt --tags geneFinder/macpha6_tyr.filt_intersect.ids --gc macpha6.assemblies.gcContent_w1000.bed
     fi
 }
 
@@ -392,12 +404,26 @@ check_output(){
         fail "missing or empty file: $sfel"
     fi
 
-    # regions per subfamily-haplotype
-    local counts=regionFinder/macpha6.subfamily-hap.region_counts.txt
-    if [[ -n "$EXPECT_SUBFAMILYHAP_REGIONS" ]]; then
-        check_value "regions per subfamily-haplotype" "$EXPECT_SUBFAMILYHAP_REGIONS" "$(cat "$counts" 2>/dev/null)"
+    # per-element cargotype results: every element with a captain must be accounted for
+    local ctel=elementFinder/macpha6.cargotype.elements.tsv
+    if [[ -s $ctel ]]; then
+        check_value "elements in $ctel" "$EXPECT_ELEMENTS" "$(grep -vc '^#' "$ctel" || true)"
+        if [[ -n "$EXPECT_CARGOTYPE_ELEMENTS" ]]; then
+            check_value "elements per cargotype status" "$EXPECT_CARGOTYPE_ELEMENTS" "$(grep -v '^#' "$ctel" | cut -f4 | sort | uniq -c | sed -E 's/^ *([0-9]+) (.*)$/\2:\1/' | paste -sd' ')"
+        else
+            echo "INFO  elements per cargotype status (no expected value set):"
+            grep -v '^#' "$ctel" | cut -f4 | sort | uniq -c | sed 's/^/        /'
+        fi
+    else
+        fail "missing or empty file: $ctel"
+    fi
+
+    # regions per family-subfamily-cargotype
+    local counts=regionFinder/macpha6.famSubfamCargotype.region_counts.txt
+    if [[ -n "$EXPECT_CARGOTYPE_REGIONS" ]]; then
+        check_value "regions per family-subfamily-cargotype" "$EXPECT_CARGOTYPE_REGIONS" "$(cat "$counts" 2>/dev/null)"
     elif [[ -s $counts ]]; then
-        echo "INFO  regions per subfamily-haplotype (no expected value set):"
+        echo "INFO  regions per family-subfamily-cargotype (no expected value set):"
         sed 's/^/        /' "$counts"
     fi
 
@@ -429,9 +455,12 @@ check_output(){
         elementFinder/macpha6.elements.fna \
         elementFinder/macpha6.elements.named.stats \
         elementFinder/macpha6.elements.ann.feat \
+        elementFinder/macpha6.cargotype.pairs.tsv \
+        elementFinder/macpha6.cargotype.sim \
+        elementFinder/macpha6.element.famSubfamCargotype.mcl \
         regionFinder/macpha6.fog3.d600000.m1.dereplicated.txt \
         regionFinder/macpha6.fog3.d600000.m1.regions.txt \
-        regionFinder/macpha6.fog3.d600000.m1.haplotype_jaccard.sim
+        regionFinder/macpha6.fog3.d600000.m1.region_genotype_jaccard.sim
     local mat
     for mat in regionFinder/*.mat; do check_file "$mat"; done
 
