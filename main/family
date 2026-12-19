@@ -40,14 +40,19 @@ Required, with defaults:
 -T, --threads     INT    number of threads to use for parallel processes.
                          (default: 6)
 
+Required, if --reclassify:
+-j, --jplace      FILE   <prefix>.jplace file of a previous run.
+-p, --placementData FILE
+                         <prefix>.placementData.tsv file of that same run.
+                         Carries over each query's alignment coverage and
+                         bootstrap replicates. If omitted, neither is reported.
+
 Optional:
 --noFamilyLabel   STR    label the reference set uses for captains in no family.
                          (default: no_family)
---reclassify      FILE   skip alignment and placement and re-call families from
-                         a previous run's <prefix>.jplace, using the taxonomy in
-                         --taxonomy or --refdir. Reads <prefix>.placementData.tsv
-                         beside it, if present, to carry over each query's
-                         alignment coverage and bootstrap replicates.
+--reclassify             skip alignment and placement and re-call families from
+                         the placements in --jplace, using the taxonomy in
+                         --taxonomy or --refdir. Does not need --query.
 --graft                  also write <prefix>.placed.newick, the reference tree
                          with queries grafted onto their best placements.
 --graftEach              also write <prefix>.placedTrees\/, one tree per query,
@@ -81,7 +86,9 @@ main: {
 		'support|s=i',
 		'threads|T=i',
 		'taxonomy|t=s',
-		'reclassify=s',
+		'reclassify',
+		'jplace|j=s',
+		'placementData|placementdata|p=s',
 		'noFamilyLabel=s',
 		'graft',
 		'graftEach|grafteach',
@@ -90,7 +97,7 @@ main: {
 	Opts_check(\%opts);
 
 	# check dependencies. reclassifying only re-runs gappa
-	my $RECLASSIFY = (defined $opts{'reclassify'}) ? 1 : 0;
+	my $RECLASSIFY = (exists $opts{'reclassify'}) ? 1 : 0;
 	my $RECLASSIFY_EDGES = undef;
 	my $BOOTSTRAP_EDGES = undef;
 	my @commandlines = ($RECLASSIFY == 1) ? ("gappa") : ("mafft", "epa-ng", "gappa");
@@ -104,7 +111,8 @@ reference      $opts{refdir}
 taxonomy       $ref{taxonomy}
 minLWR         $opts{minLWR}\n";
 	print "minCov         $opts{minCov}\nsupport        $opts{support} bootstrap replicates\n" if ($RECLASSIFY == 0);
-	print "reclassifying  $opts{reclassify}\n" if ($RECLASSIFY == 1);
+	print "jplace         $opts{jplace}\n" if ($RECLASSIFY == 1);
+	print "placementData  ".((defined $opts{'placementData'}) ? $opts{'placementData'} : "not provided")."\n" if ($RECLASSIFY == 1);
 	print "\n";
 
 	my $datestring = localtime();
@@ -126,10 +134,8 @@ minLWR         $opts{minLWR}\n";
 
 		# the placements in a jplace are made against the reference tree and do not depend on
 		# the family labels, so re-calling families needs nothing but gappa and a taxonomy
-		$jplace = $opts{'reclassify'};
-		$placementData = $jplace;
-		$placementData =~ s/\.jplace$//;
-		$placementData .= ".placementData.tsv";
+		$jplace = $opts{'jplace'};
+		$placementData = $opts{'placementData'};
 		$datestring = localtime();
 		print "[$datestring] reading placements from $jplace..\n";
 		my ($storedCoverage, $storedEdges);
@@ -713,7 +719,7 @@ sub Replicate_counts {
 
 sub Read_placement_data {
 	my ($jplaceFile, $dataFile) = @_;
-	# the query names come from the jplace, so a reclassify run works even without the sidecar
+	# the query names come from the jplace, so a reclassify run works even without --placementData
 	my $datestring = localtime();
 	open(my $IN, '<', $jplaceFile) or usage("\nError: can't open $jplaceFile for reading\n");
 	my $json = join("", <$IN>);
@@ -731,7 +737,7 @@ sub Read_placement_data {
 	die "\n\n[$datestring] error: no placements found in $jplaceFile, exiting..\n" if (scalar(@order) == 0);
 
 	my (%coverage, %edges, @dataOrder);
-	if (-f $dataFile && ! -z $dataFile) {
+	if (defined $dataFile && -f $dataFile && ! -z $dataFile) {
 		open(my $DATA, '<', $dataFile) or usage("\nError: can't open $dataFile for reading\n");
 		while (my $line = <$DATA>) {
 			chomp $line;
@@ -747,7 +753,8 @@ sub Read_placement_data {
 		# report rows in the same order the original run did
 		@order = @dataOrder if (scalar(@dataOrder) == scalar(@order));
 	} else {
-		print "[$datestring] warning: $dataFile not found, so alignment coverage and bootstrap support will not be reported\n";
+		my $reason = (defined $dataFile) ? "$dataFile is empty" : "no file was provided to --placementData";
+		print "[$datestring] warning: $reason, so alignment coverage and bootstrap support will not be reported\n";
 	}
 	$coverage{$_} = '.' foreach (grep { !exists $coverage{$_} } @order);
 	return(\@order, \%identity, \%coverage, \%edges);
@@ -912,10 +919,14 @@ sub Opts_check {
 	my ($opts) = @_;
 	usage() if (exists $opts->{'h'});
 	usage("\nError: no arguments provided\n") if (scalar keys %{$opts} == 0);
-	if (defined $opts->{'reclassify'}) {
-		usage("\nError: the file provided to --reclassify does not exist\n") if (! -f $opts->{'reclassify'});
+	if (exists $opts->{'reclassify'}) {
+		usage("\nError: --reclassify requires a file provided to --jplace\n") if (not defined $opts->{'jplace'});
+		usage("\nError: the file provided to --jplace does not exist\n") if (! -f $opts->{'jplace'});
+		usage("\nError: the file provided to --placementData does not exist\n") if (defined $opts->{'placementData'} && ! -f $opts->{'placementData'});
 		usage("\nError: --reclassify and --query cannot be used together\n") if (defined $opts->{'query'});
 	} else {
+		usage("\nError: --jplace can only be used with --reclassify\n") if (defined $opts->{'jplace'});
+		usage("\nError: --placementData can only be used with --reclassify\n") if (defined $opts->{'placementData'});
 		usage("\nError: please provide a file to --query\n") if (not defined $opts->{'query'});
 		usage("\nError: the file provided to --query does not exist\n") if (! -f $opts->{'query'});
 	}
