@@ -5,7 +5,6 @@ use Data::Dumper;
 use File::Basename;
 use Getopt::Long qw(:config auto_abbrev no_ignore_case);
 use Sort::Naturally;
-use Storable;
 use FileHandle;
 $|=1;
 # Fishtank lib
@@ -16,25 +15,45 @@ sub usage {
 	my $usage = qq/
 usage: starfish group [args]
 
-sort captains or elements into homologous groups using mcl.
+group elements into subfamilies or cargotypes.
 
 Required:
--s, --sim         FILE   3-column tsv: refID, queID, similarity.
-                         (e.g., output by starfish sim)
+-s, --sim         FILE   pairwise tsv with a groupID column.
+                         (.pairs.tsv output by starfish subfamily or cargotype)
 -i, --idtag       STR    string used as a prefix to name groups.
 -o, --outdir      DIR    output directory.
 
 Required, with defaults:
--t, --thresh      FLT    min similarity threshold [0-1).
-                         (default: 0)
+-m, --method      STR    clustering method, either 'average' or 'mcl'.
+                         (default: average)
+-p, --pid         INT    min percent identity for a pair to be linked.
+                         (default: 80)
+-c, --cov         FLT    min coverage of the longer sequence of a pair for
+                         the pair to be linked [0-1].
+                         (default: 0.8)
+-S, --support     FLT    min fraction of linked pairs between two groups for
+                         them to be merged, if --method average (0-1].
+                         (default: 0.75)
+
+Required, with defaults, if --method mcl:
+-I, --infl        FLT    inflation parameter.
+                         (default: 1.5)
 -T, --threads     INT    number of threads.
                          (default: 1)
--I, --infl        FLT    inflation paramenter.
-                         (default: 1.5)
+
+Required, with defaults, if --sim is output by starfish cargotype:
+--happid          INT    min percent identity for two elements to be
+                         haplotypes of each other.
+                         (default: 98)
+--hapcov          FLT    min coverage of both sequences for two elements to
+                         be haplotypes of each other [0-1].
+                         (default: 0.98)
 
 Optional:
+--nohap                  do not collapse haplotypes before grouping.
 -f, --feat        FILE   .feat file.
-                         (output by starfish summarize; if comparing elements)
+                         (output by starfish summarize; adds element length
+                         and boundary type to the nodes file)
 -h, --help               print more details and exit.
 
 /;
@@ -42,28 +61,98 @@ Optional:
 		$message = $usage;
 	} else {
 		$message = "$message\nuse -h for more details\n\n" ;
-	}	
+	}
 	die($message);
+}
+
+sub details {
+	my $details = qq/
+details:
+
+pairs: a pair of elements is linked when its identity is >= --pid and the
+coverage of the longer of its two sequences is >= --cov. the defaults are the
+80:80 criterion used for both subfamilies and cargotypes. every pair of
+elements within a groupID must be present in --sim, including pairs with no
+alignment (identity 0), so that a missing pair is never mistaken for a pair
+that failed. the run stops with an error if any pair is missing.
+
+groupIDs: elements are only ever grouped with elements of the same groupID,
+i.e., subfamilies are formed within families, and cargotypes within
+subfamilies. group numbering restarts within each groupID, so group names are
+only unique together with their groupID. use aux\/mergeGroupfiles.pl to combine
+them into a single ID, e.g. CephalusFamily-sf0001-ct0001.
+
+haplotypes: haplotypes are near identical copies of the same element. if --sim
+is output by starfish cargotype, elements that share >= --happid identity
+across >= --hapcov of both sequences are collapsed into a single haplotype
+before grouping, so that lineages sampled many times over do not outweigh
+lineages sampled once. each haplotype is represented by its longest element,
+all members of a haplotype are placed in the same group, and haplotypes are
+listed in the .haplotypes.txt file. haplotypes are not collapsed for
+subfamilies, whose short regions are often identical between distinct
+elements.
+
+methods: 'average' starts with each element (or haplotype) in a group of its
+own, and repeatedly merges the two groups with the highest fraction of linked
+pairs between them, as long as that fraction is >= --support. ties are broken
+by the larger combined group size, then by element name, so the same input
+always gives the same groups. --support 1 requires every pair of elements in a
+group to be linked. 'mcl' runs mcl on linked pairs only, weighted by identity x
+coverage. groups are numbered from largest to smallest.
+
+quality control: the .group_qc.tsv file reports, for each group, the fraction
+of its pairs that are linked, the min and median identity and coverage of its
+pairs, the number of non-transitive triplets (A linked to B, B linked to C, but
+A not linked to C) and the number of bridge elements, whose removal would
+split the group's links into pieces. the .element_qc.tsv file reports, for
+each element, the fraction of its own group it is linked to, the other group
+it is most linked to, and flags:
+weak         linked to < --support of its own group
+ambiguous    linked to another group almost as well (within 0.1) as to its own
+bridge       its removal would split its group's links into pieces
+singleton    the only element in its group
+
+output files:
+<prefix>.<tag>.mcl              MCL-formatted group file: group name, members.
+<prefix>.<tag>.group_qc.tsv     per group quality control.
+<prefix>.<tag>.element_qc.tsv   per element quality control and flags.
+<prefix>.<tag>.nodes.txt        nodes for network visualization.
+<prefix>.<tag>.edges.txt        linked pairs for network visualization.
+<prefix>.<tag>.haplotypes.txt   haplotypes, if collapsed.
+<prefix> is the name of --sim without .pairs.tsv, and <tag> is S<support> for
+--method average, or I<infl> for --method mcl.
+
+/;
+	eval { usage() };
+	die($@ . $details);
 }
 
 main: {
 
 	# parse and check options
 	my %opts;
-	GetOptions(\%opts, 
+	GetOptions(\%opts,
 		'sim|s=s',
-		'feat|f=s',
-		'outdir|o=s',
 		'idtag|i=s',
-		'thresh|t=f',
-		'threads|T=i',
+		'outdir|o=s',
+		'method|m=s',
+		'pid|p=i',
+		'cov|c=f',
+		'support|S=f',
 		'infl|I=f',
+		'threads|T=i',
+		'happid=i',
+		'hapcov=f',
+		'nohap',
+		'feat|f=s',
 		'h|help');
 	Opts_check(\%opts);
 
 	# check dependencies
-	my @commandlines = ("mcl");
-	Commandline_check(\@commandlines);
+	if ($opts{'method'} eq 'mcl') {
+		my @commandlines = ("mcl");
+		Commandline_check(\@commandlines);
+	}
 
 	#######################################
 	#### FORMAT CHECK AND READ IN DATA ####
@@ -72,188 +161,544 @@ main: {
 		my $datestring = localtime();
 		print "\n[$datestring] reading in data..\n";
 
-		# filter values by threshold, then remap similarity values
-		# from mcl manual: It is recommended that edge weights have increased contrast between them, as mcl is affected by relative differences (ratios) between edge weights rather than absolute differences. To illustrate this, values 0.75 and 0.95 should be re-mapped to 0.05 and 0.25, with respective ratios 0.79 and 0.25. 
-		my ($simFileName) = fileparse($opts{'sim'});
-		my $remappedSimFile = "$opts{'outdir'}/$simFileName.remap";
-		if ($opts{'thresh'} > 0) {
-			Remap_sim_values($opts{'sim'}, $opts{'thresh'}, $remappedSimFile);
-		} else {
-			$remappedSimFile = $opts{'sim'}; # no need to remap if thresh is 0
+		# read in all pairs, and the groupID of each element
+		# structured: {groupID}{elementID} = length
+		# structured: {idA}{idB} = [ident, covA, covB, alnlen, lenA, lenB], with idA lt idB
+		my ($group2element, $pairs, $regions) = Parse_pairs_file($opts{'sim'});
+		my $elementCount = 0;
+		foreach my $groupID (keys %{$group2element}) { $elementCount += scalar keys %{$group2element->{$groupID}}; }
+		print "[$datestring] read in $elementCount elements in ".scalar(keys %{$group2element})." groupIDs\n";
+
+		# every pair within a groupID must be present
+		Check_pair_completeness($group2element, $pairs);
+
+		# haplotypes are only collapsed for cargo
+		my $collapse = 0;
+		if (exists $regions->{'cargo'}) {
+			if (scalar keys %{$regions} > 1) {
+				die("\n[$datestring] error: $opts{'sim'} mixes cargo with other regions (".join(", ", nsort keys %{$regions})."), exiting..\n");
+			}
+			$collapse = 1 if (not defined $opts{'nohap'});
+		} elsif ($opts{'hapset'}) {
+			die("\n[$datestring] error: --happid, --hapcov and --nohap only apply to cargo, i.e., output by starfish cargotype, exiting..\n");
 		}
-				
-		# read in relevant info for element metadata
-		my ($element2feat) = Parse_feature_file($opts{'feat'}) if (defined $opts{'feat'});
+
+	###########################
+	#### LINK AND COLLAPSE ####
+	###########################
+
+		my $PID = $opts{'pid'} / 100;
+		my $COV = $opts{'cov'};
+
+		# structured: {idA}{idB} = 1 if linked, for both orientations
+		my ($links, $linkCount) = Link_pairs($pairs, $PID, $COV);
+		$datestring = localtime();
+		print "[$datestring] $linkCount pairs are linked at >= $opts{'pid'}% identity across >= $COV of the longer sequence\n";
+
+		# structured: {elementID} = representative elementID
+		my ($element2rep) = ({});
+		if ($collapse == 1) {
+			($element2rep) = Collapse_haplotypes($group2element, $pairs, $opts{'happid'} / 100, $opts{'hapcov'});
+			my %reps = map { $_ => 1 } values %{$element2rep};
+			print "[$datestring] collapsed $elementCount elements into ".scalar(keys %reps)." haplotypes at >= $opts{'happid'}% identity across >= $opts{'hapcov'} of both sequences\n";
+		} else {
+			foreach my $groupID (keys %{$group2element}) {
+				foreach my $elementID (keys %{$group2element->{$groupID}}) {
+					$element2rep->{$elementID} = $elementID;
+				}
+			}
+		}
 
 	######################################
 	#### EXECUTE CLUSTERING ALGORITHM ####
 	######################################
-	
-		$datestring = localtime();					
-		print "[$datestring] grouping genetic loci into families based on the mcl clustering algorithm..\n";
-		my ($outFilename) = fileparse($opts{'sim'}, ".sim");
-		my $clusteringOutfile = "$opts{'outdir'}/$outFilename.I$opts{'infl'}.mcl";
-		
-		my ($mclCheck) = system("mcl $remappedSimFile -I $opts{'infl'} --abc -o $clusteringOutfile 2>/dev/null");
-		$datestring = localtime();					
-		if ($mclCheck != 0) { die "\n\n[$datestring] error: could not execute mcl on commandline, exiting..\n$!\n";}
-		
+
+		$datestring = localtime();
+		my ($outPrefix) = fileparse($opts{'sim'});
+		$outPrefix =~ s/\.pairs\.tsv$//;
+		$outPrefix =~ s/\.tsv$//;
+		my $tag;
+		if ($opts{'method'} eq 'average') {
+			$tag = "S$opts{'support'}";
+			print "[$datestring] grouping elements by average linkage with --support $opts{'support'}..\n";
+		} else {
+			$tag = "I$opts{'infl'}";
+			print "[$datestring] grouping elements with mcl with --infl $opts{'infl'}..\n";
+		}
+		my $outbase = "$opts{'outdir'}/$outPrefix.$tag";
+
+		# structured: {groupID} = [[elementIDs of cluster 1], [elementIDs of cluster 2], ..], largest first
+		my %group2clusters;
+		foreach my $groupID (nsort keys %{$group2element}) {
+
+			# cluster representatives only, then add back the other members of each haplotype
+			my %rep2members;
+			foreach my $elementID (keys %{$group2element->{$groupID}}) {
+				push @{$rep2members{$element2rep->{$elementID}}}, $elementID;
+			}
+			my @reps = nsort keys %rep2members;
+
+			my $repClusters;
+			if ($opts{'method'} eq 'average') {
+				$repClusters = Average_linkage(\@reps, $pairs, $links, $opts{'support'});
+			} else {
+				$repClusters = Mcl_clusters(\@reps, $pairs, $links, $PID, $COV, $opts{'infl'}, $opts{'threads'}, "$outbase.$groupID");
+			}
+
+			my @clusters;
+			foreach my $repCluster (@{$repClusters}) {
+				my @members;
+				foreach my $rep (@{$repCluster}) { push @members, @{$rep2members{$rep}}; }
+				push @clusters, [nsort @members];
+			}
+			@clusters = sort { scalar(@{$b}) <=> scalar(@{$a}) || ncmp($a->[0], $b->[0]) } @clusters;
+			$group2clusters{$groupID} = \@clusters;
+		}
+
 	#######################
 	#### PRINT RESULTS ####
 	#######################
 
-		# parse output and name groups (may have to change parser if we add other methods besides MCL)
-		# then overwrite the original clustering output file to include familyID information, and singletons as well
-		# but keep the order of the elements, because the first element listed should be the 'type' element, according to MCL manual
-		Print_results($clusteringOutfile, $opts{'idtag'});
-		
-		# read in clustering data, but ignore singletons
-		my ($element2group) = Parse_group_file($clusteringOutfile);
-	
-		# print out a nodes file to use as input in ggraph auxilary script
-		# note that singletons are not printed out this file, because visualizing them doesn't really make sense and could get complicated
-		my $nodeFile = "$opts{'outdir'}/$outFilename.I$opts{'infl'}.nodes.txt";
-		Print_node_data($element2feat, $element2group, $nodeFile);
-		
-		# print out an edges file to use as input in ggraph auxilary script with redundant pairs of edges removed
-		# the avg similarity for each node pair will be used
-		my $edgeFile = "$opts{'outdir'}/$outFilename.I$opts{'infl'}.edges.txt";
-		Print_edge_data($opts{'sim'}, $edgeFile);
-		
-		$datestring = localtime();					
+		# name groups, restarting the numbering within each groupID
+		# structured: {elementID} = [groupID, cluster name]
+		my (%element2cluster, %cluster2members);
+		my ($clusterCount, $singletonCount, $multiCount) = (0, 0, 0);
+		my ($OUT) = Open_FH("$outbase.mcl");
+		foreach my $groupID (nsort keys %group2clusters) {
+			my $number = 0;
+			foreach my $cluster (@{$group2clusters{$groupID}}) {
+				$number++;
+				my $clusterName = $opts{'idtag'}.sprintf("%04d", $number);
+				print $OUT join("\t", $clusterName, @{$cluster})."\n";
+				$cluster2members{$groupID}{$clusterName} = $cluster;
+				foreach my $elementID (@{$cluster}) {
+					$element2cluster{$elementID} = [$groupID, $clusterName];
+				}
+				$clusterCount++;
+				if (scalar @{$cluster} == 1) { $singletonCount++; } else { $multiCount++; }
+			}
+		}
+		close($OUT);
+
+		my ($flagCounts) = Print_qc_files(\%cluster2members, \%element2cluster, $pairs, $links, $element2rep, $PID, $COV, $opts{'support'}, $outbase);
+		my ($element2feat) = Parse_feature_file($opts{'feat'}) if (defined $opts{'feat'});
+		Print_node_data($element2feat, \%element2cluster, $flagCounts->{'element2flags'}, "$outbase.nodes.txt");
+		Print_edge_data($pairs, $links, "$outbase.edges.txt");
+		Print_haplotypes($element2rep, \%element2cluster, "$outbase.haplotypes.txt") if ($collapse == 1);
+
+		$datestring = localtime();
+		print "[$datestring] grouped $elementCount elements into $clusterCount groups: $multiCount multimember groups and $singletonCount singletons\n";
+		foreach my $flag ('weak', 'ambiguous', 'bridge') {
+			my $count = 0;
+			$count = $flagCounts->{'counts'}->{$flag} if (exists $flagCounts->{'counts'}->{$flag});
+			print "[$datestring] $count elements flagged as $flag\n";
+		}
+		print "[$datestring] printed groups to $outbase.mcl\n";
+		print "[$datestring] printed quality control to $outbase.group_qc.tsv and $outbase.element_qc.tsv\n";
+		print "[$datestring] printed haplotypes to $outbase.haplotypes.txt\n" if ($collapse == 1);
 		print "[$datestring] done\n";
 
 }
 
-sub Print_edge_data {
-	my ($simFile, $edgeFile) = @_;
-	my $datestring = localtime();					
-	open (my $IN, '<', $simFile) or usage("\n\n[$datestring] error: cannot read $simFile, exiting\n");
-	my %pairs;
+sub Parse_pairs_file {
+	my ($pairsFile) = @_;
+	my $datestring = localtime();
+	my (%group2element, %pairs, %regions, %element2group);
+	open(my $IN, '<', $pairsFile) or usage("\n\n[$datestring] error: cannot read $pairsFile, exiting\n");
 	while (my $line = <$IN>) {
 		chomp $line;
-		my ($node1, $node2, $sim) = split/\t/, $line;
-		my @nodes = nsort ($node1, $node2); # sort node pairs to always get consistent pairID
-		push @{$pairs{$nodes[0]}{$nodes[1]}}, $sim;
-	}
-	my ($OUT) = Open_FH($edgeFile);
-	print $OUT "from\tto\tweight\n";
-
-	foreach my $node1 (keys %pairs) {
-		foreach my $node2 (keys %{$pairs{$node1}}) {
-			my ($sum, $count) = (0, 0);
-			foreach my $sim (@{$pairs{$node1}{$node2}}) {
-				$sum += $sim;
-				$count++;
+		next if ($line =~ m/^#/);
+		next if ($line =~ m/^\s*$/);
+		my ($idA, $idB, $groupID, $ident, $covA, $covB, $alnLen, $lenA, $lenB, $region) = split/\t/, $line;
+		if (not defined $region) {
+			die("\n[$datestring] error: expected 10 columns (idA, idB, groupID, ident, covA, covB, alnlen, lenA, lenB, region) in $pairsFile, but found fewer on this line:\n$line\nexiting..\n");
+		}
+		foreach my $elementID ($idA, $idB) {
+			if (exists $element2group{$elementID} && $element2group{$elementID} ne $groupID) {
+				die("\n[$datestring] error: $elementID is in more than one groupID ($element2group{$elementID} and $groupID) in $pairsFile, exiting..\n");
 			}
-			my $avg = sprintf("%.3f", $sum / $count);
-			print $OUT "$node1\t$node2\t$avg\n";
+			$element2group{$elementID} = $groupID;
+		}
+		$group2element{$groupID}{$idA} = $lenA;
+		$group2element{$groupID}{$idB} = $lenB;
+		$regions{$region} = 1;
+		next if ($idA eq $idB);
+
+		# keep one entry per pair, from the orientation with the most aligned bases
+		my ($first, $second) = nsort($idA, $idB);
+		my @values = ($first eq $idA) ? ($ident, $covA, $covB, $alnLen, $lenA, $lenB) : ($ident, $covB, $covA, $alnLen, $lenB, $lenA);
+		if ((not exists $pairs{$first}{$second}) || ($alnLen > $pairs{$first}{$second}->[3])) {
+			$pairs{$first}{$second} = \@values;
 		}
 	}
+	close($IN);
+	usage("\nError: no pairs found in $pairsFile\n") if (scalar keys %group2element == 0);
+	return(\%group2element, \%pairs, \%regions);
+}
+
+sub Check_pair_completeness {
+	my ($group2element, $pairs) = @_;
+	my @missing;
+	my $missingCount = 0;
+	foreach my $groupID (nsort keys %{$group2element}) {
+		my @elementIDs = nsort keys %{$group2element->{$groupID}};
+		for (my $i = 0; $i < @elementIDs; $i++) {
+			for (my $j = $i + 1; $j < @elementIDs; $j++) {
+				if (not exists $pairs->{$elementIDs[$i]}->{$elementIDs[$j]}) {
+					$missingCount++;
+					push @missing, "$elementIDs[$i]\t$elementIDs[$j]\t$groupID" if (scalar @missing < 10);
+				}
+			}
+		}
+	}
+	if ($missingCount > 0) {
+		my $datestring = localtime();
+		die("\n[$datestring] error: $missingCount pairs of elements within the same groupID are missing from --sim, e.g.:\n".join("\n", @missing)."\nevery pair within a groupID must be present, including pairs with no alignment. exiting..\n");
+	}
+}
+
+sub Longer_coverage {
+	my ($values) = @_;
+	my ($ident, $covA, $covB, $alnLen, $lenA, $lenB) = @{$values};
+	return(($lenA >= $lenB) ? $covA : $covB);
+}
+
+sub Link_pairs {
+	my ($pairs, $PID, $COV) = @_;
+	my %links;
+	my $linkCount = 0;
+	foreach my $idA (keys %{$pairs}) {
+		foreach my $idB (keys %{$pairs->{$idA}}) {
+			my $ident = $pairs->{$idA}->{$idB}->[0];
+			if ($ident >= $PID && Longer_coverage($pairs->{$idA}->{$idB}) >= $COV) {
+				$links{$idA}{$idB} = 1;
+				$links{$idB}{$idA} = 1;
+				$linkCount++;
+			}
+		}
+	}
+	return(\%links, $linkCount);
+}
+
+sub Collapse_haplotypes {
+	my ($group2element, $pairs, $HAPPID, $HAPCOV) = @_;
+	my %element2rep;
+
+	# haplotypes are connected components of near identical pairs. each is represented
+	# by its longest element, ties broken by name
+	foreach my $groupID (keys %{$group2element}) {
+		my %adjacent;
+		my @elementIDs = nsort keys %{$group2element->{$groupID}};
+		for (my $i = 0; $i < @elementIDs; $i++) {
+			for (my $j = $i + 1; $j < @elementIDs; $j++) {
+				my ($ident, $covA, $covB) = @{$pairs->{$elementIDs[$i]}->{$elementIDs[$j]}};
+				if ($ident >= $HAPPID && $covA >= $HAPCOV && $covB >= $HAPCOV) {
+					$adjacent{$elementIDs[$i]}{$elementIDs[$j]} = 1;
+					$adjacent{$elementIDs[$j]}{$elementIDs[$i]} = 1;
+				}
+			}
+		}
+		my %seen;
+		foreach my $start (@elementIDs) {
+			next if (exists $seen{$start});
+			my @component;
+			my @stack = ($start);
+			$seen{$start} = 1;
+			while (my $elementID = pop @stack) {
+				push @component, $elementID;
+				foreach my $neighbor (keys %{$adjacent{$elementID}}) {
+					next if (exists $seen{$neighbor});
+					$seen{$neighbor} = 1;
+					push @stack, $neighbor;
+				}
+			}
+			my ($rep) = sort { $group2element->{$groupID}->{$b} <=> $group2element->{$groupID}->{$a} || ncmp($a, $b) } @component;
+			foreach my $elementID (@component) { $element2rep{$elementID} = $rep; }
+		}
+	}
+	return(\%element2rep);
+}
+
+sub Average_linkage {
+	my ($reps, $pairs, $links, $SUPPORT) = @_;
+
+	# each cluster is an index into @clusters. linked pair counts, and summed similarity
+	# (identity x coverage), are kept only between clusters that share at least one aligned
+	# pair, since no other pair of clusters can merge
+	my @clusters = map { [$_] } @{$reps};
+	my %rep2index;
+	for (my $i = 0; $i < @clusters; $i++) { $rep2index{$clusters[$i]->[0]} = $i; }
+	my (%linkCounts, %simSums);
+	for (my $i = 0; $i < @clusters; $i++) {
+		for (my $j = $i + 1; $j < @clusters; $j++) {
+			my $values = Pair_values($pairs, $clusters[$i]->[0], $clusters[$j]->[0]);
+			my $sim = $values->[0] * Longer_coverage($values);
+			next if ($sim == 0);
+			$simSums{$i}{$j} = $simSums{$j}{$i} = $sim;
+			if (exists $links->{$clusters[$i]->[0]}->{$clusters[$j]->[0]}) {
+				$linkCounts{$i}{$j} = $linkCounts{$j}{$i} = 1;
+			}
+		}
+	}
+
+	while (1) {
+
+		# the best merge has the highest fraction of linked pairs, then the highest mean
+		# similarity, then the largest combined size, then the first members by name
+		my ($bestI, $bestJ, @best);
+		foreach my $i (keys %linkCounts) {
+			foreach my $j (keys %{$linkCounts{$i}}) {
+				next if ($i >= $j);
+				my $sizeI = scalar @{$clusters[$i]};
+				my $sizeJ = scalar @{$clusters[$j]};
+				my $support = $linkCounts{$i}{$j} / ($sizeI * $sizeJ);
+				next if ($support < $SUPPORT - 1e-9);
+				my $meanSim = $simSums{$i}{$j} / ($sizeI * $sizeJ);
+				my ($nameA, $nameB) = nsort($clusters[$i]->[0], $clusters[$j]->[0]);
+				my @candidate = ($support, $meanSim, $sizeI + $sizeJ, $nameA, $nameB);
+				if ((not defined $bestI) || Better_merge(\@candidate, \@best)) {
+					($bestI, $bestJ, @best) = ($i, $j, @candidate);
+				}
+			}
+		}
+		last if (not defined $bestI);
+		($bestI, $bestJ) = ($bestJ, $bestI) if ($bestI > $bestJ);
+
+		# merge j into i
+		@{$clusters[$bestI]} = nsort(@{$clusters[$bestI]}, @{$clusters[$bestJ]});
+		$clusters[$bestJ] = undef;
+		foreach my $counts (\%linkCounts, \%simSums) {
+			foreach my $k (keys %{$counts->{$bestJ}}) {
+				next if ($k == $bestI);
+				$counts->{$bestI}->{$k} += $counts->{$bestJ}->{$k};
+				$counts->{$k}->{$bestI} = $counts->{$bestI}->{$k};
+				delete $counts->{$k}->{$bestJ};
+			}
+			delete $counts->{$bestI}->{$bestJ};
+			delete $counts->{$bestJ};
+		}
+	}
+	my @final = grep { defined $_ } @clusters;
+	return(\@final);
+}
+
+sub Better_merge {
+	my ($candidate, $best) = @_;
+	for (my $k = 0; $k < 3; $k++) {
+		return(1) if ($candidate->[$k] > $best->[$k] + 1e-9);
+		return(0) if ($candidate->[$k] < $best->[$k] - 1e-9);
+	}
+	for (my $k = 3; $k < 5; $k++) {
+		my $cmp = ncmp($candidate->[$k], $best->[$k]);
+		return(1) if ($cmp < 0);
+		return(0) if ($cmp > 0);
+	}
+	return(0);
+}
+
+sub Mcl_clusters {
+	my ($reps, $pairs, $links, $PID, $COV, $INFL, $THREADS, $tempPrefix) = @_;
+	my $datestring = localtime();
+	return([[$reps->[0]]]) if (scalar @{$reps} == 1);
+
+	# as recommended by the mcl manual, weights are remapped to increase contrast between
+	# them, by subtracting the lowest weight a linked pair can have. every element is linked
+	# to itself, so that elements with no links are still reported, as singletons
+	my $abcFile = "$tempPrefix.abc.temp";
+	my $mclFile = "$tempPrefix.mcl.temp";
+	my ($ABC) = Open_FH($abcFile);
+	my %isRep = map { $_ => 1 } @{$reps};
+	foreach my $rep (@{$reps}) {
+		print $ABC "$rep\t$rep\t1\n";
+		foreach my $neighbor (keys %{$links->{$rep}}) {
+			next if (not exists $isRep{$neighbor});
+			my ($first, $second) = nsort($rep, $neighbor);
+			next if ($first ne $rep);
+			my $values = $pairs->{$first}->{$second};
+			my $weight = ($values->[0] * Longer_coverage($values)) - ($PID * $COV) + 0.001;
+			print $ABC "$first\t$second\t".sprintf("%.4f", $weight)."\n";
+		}
+	}
+	close($ABC);
+	my ($mclCheck) = system("mcl $abcFile --abc -I $INFL -te $THREADS -o $mclFile 2>/dev/null");
+	if ($mclCheck != 0) { die("\n\n[$datestring] error: could not execute mcl on commandline, exiting..\n$!\n"); }
+	my @clusters;
+	open(my $IN, '<', $mclFile) or die("\n\n[$datestring] error: cannot read $mclFile, exiting\n");
+	while (my $line = <$IN>) {
+		chomp $line;
+		my @members = split/\t/, $line;
+		push @clusters, \@members;
+	}
+	close($IN);
+	unlink($abcFile, $mclFile);
+	return(\@clusters);
+}
+
+sub Pair_values {
+	my ($pairs, $idA, $idB) = @_;
+	my ($first, $second) = nsort($idA, $idB);
+	return($pairs->{$first}->{$second});
+}
+
+sub Median {
+	my @values = sort { $a <=> $b } @_;
+	return('NA') if (scalar @values == 0);
+	my $mid = int(scalar @values / 2);
+	return((scalar @values % 2) ? $values[$mid] : ($values[$mid - 1] + $values[$mid]) / 2);
+}
+
+sub Bridge_elements {
+	my ($members, $links) = @_;
+
+	# articulation points of the links among the members of a group, found by
+	# removing each member in turn and counting the connected pieces left behind
+	my %isMember = map { $_ => 1 } @{$members};
+	my %bridges;
+	return(\%bridges) if (scalar @{$members} < 3);
+	my $baseline = Count_components($members, $links, \%isMember, '');
+	foreach my $removed (@{$members}) {
+		my @left = grep { $_ ne $removed } @{$members};
+		my $pieces = Count_components(\@left, $links, \%isMember, $removed);
+		$bridges{$removed} = 1 if ($pieces > $baseline);
+	}
+	return(\%bridges);
+}
+
+sub Count_components {
+	my ($members, $links, $isMember, $removed) = @_;
+	my %seen;
+	my $components = 0;
+	foreach my $start (@{$members}) {
+		next if (exists $seen{$start});
+		$components++;
+		my @stack = ($start);
+		$seen{$start} = 1;
+		while (my $elementID = pop @stack) {
+			foreach my $neighbor (keys %{$links->{$elementID}}) {
+				next if ($neighbor eq $removed || !exists($isMember->{$neighbor}) || exists($seen{$neighbor}));
+				$seen{$neighbor} = 1;
+				push @stack, $neighbor;
+			}
+		}
+	}
+	return($components);
+}
+
+sub Print_qc_files {
+	my ($cluster2members, $element2cluster, $pairs, $links, $element2rep, $PID, $COV, $SUPPORT, $outbase) = @_;
+	my %results = ('counts' => {}, 'element2flags' => {});
+
+	my ($GROUP) = Open_FH("$outbase.group_qc.tsv", "#groupID\tname\tmembers\tpairs\tlinkedFraction\tminIdent\tmedianIdent\tminCov\tmedianCov\tnonTransitiveTriplets\tbridges\n");
+	my ($ELEMENT) = Open_FH("$outbase.element_qc.tsv", "#elementID\tgroupID\tname\thaplotype\townLinkedFraction\tbestOtherName\tbestOtherLinkedFraction\tflags\n");
+
+	foreach my $groupID (nsort keys %{$cluster2members}) {
+		my @clusterNames = nsort keys %{$cluster2members->{$groupID}};
+		foreach my $clusterName (@clusterNames) {
+			my @members = @{$cluster2members->{$groupID}->{$clusterName}};
+			my %isMember = map { $_ => 1 } @members;
+
+			# per group summary across all pairs of its members
+			my (@idents, @covs);
+			my ($pairCount, $linkedCount, $triplets) = (0, 0, 0);
+			for (my $i = 0; $i < @members; $i++) {
+				for (my $j = $i + 1; $j < @members; $j++) {
+					my $values = Pair_values($pairs, $members[$i], $members[$j]);
+					push @idents, $values->[0];
+					push @covs, Longer_coverage($values);
+					$pairCount++;
+					$linkedCount++ if (exists $links->{$members[$i]}->{$members[$j]});
+				}
+			}
+			foreach my $middle (@members) {
+				my @neighbors = grep { exists $isMember{$_} } nsort keys %{$links->{$middle}};
+				for (my $i = 0; $i < @neighbors; $i++) {
+					for (my $j = $i + 1; $j < @neighbors; $j++) {
+						$triplets++ if (not exists $links->{$neighbors[$i]}->{$neighbors[$j]});
+					}
+				}
+			}
+			my ($bridges) = Bridge_elements(\@members, $links);
+			my @summary = ($pairCount == 0) ? ('NA') x 5 : (
+				sprintf("%.3f", $linkedCount / $pairCount),
+				sprintf("%.4f", (sort { $a <=> $b } @idents)[0]),
+				sprintf("%.4f", Median(@idents)),
+				sprintf("%.4f", (sort { $a <=> $b } @covs)[0]),
+				sprintf("%.4f", Median(@covs)));
+			print $GROUP join("\t", $groupID, $clusterName, scalar(@members), $pairCount, @summary, $triplets, scalar(keys %{$bridges}))."\n";
+
+			# per element support for its own group and for the other groups of the same groupID
+			foreach my $elementID (@members) {
+				my @flags;
+				my $own = 'NA';
+				if (scalar @members > 1) {
+					my $linked = grep { $_ ne $elementID && exists $links->{$elementID}->{$_} } @members;
+					$own = $linked / (scalar(@members) - 1);
+				} else {
+					push @flags, 'singleton';
+				}
+				my ($bestName, $bestSupport) = ('NA', 0);
+				foreach my $otherName (@clusterNames) {
+					next if ($otherName eq $clusterName);
+					my @others = @{$cluster2members->{$groupID}->{$otherName}};
+					my $linked = grep { exists $links->{$elementID}->{$_} } @others;
+					my $support = $linked / scalar(@others);
+					if ($support > $bestSupport) {
+						($bestName, $bestSupport) = ($otherName, $support);
+					}
+				}
+				if ($own ne 'NA') {
+					push @flags, 'weak' if ($own < $SUPPORT - 1e-9);
+					push @flags, 'ambiguous' if ($bestSupport > 0 && $bestSupport >= $own - 0.1);
+				}
+				push @flags, 'bridge' if (exists $bridges->{$elementID});
+				foreach my $flag (@flags) { $results{'counts'}{$flag}++; }
+				my $flagString = (scalar @flags > 0) ? join(",", @flags) : '.';
+				$results{'element2flags'}{$elementID} = $flagString;
+				print $ELEMENT join("\t", $elementID, $groupID, $clusterName, $element2rep->{$elementID}, ($own eq 'NA') ? 'NA' : sprintf("%.3f", $own), $bestName, sprintf("%.3f", $bestSupport), $flagString)."\n";
+			}
+		}
+	}
+	close($GROUP);
+	close($ELEMENT);
+	return(\%results);
 }
 
 sub Print_node_data {
-	my ($element2feat, $element2group, $nodeFile) = @_;
-	my ($OUT) = Open_FH($nodeFile);
-	print $OUT "id\tgroup\tlength\tboundary\n";
-	
-	foreach my $elementID (nsort keys %{$element2group}) {
-		print $OUT "$elementID\t$element2group->{$elementID}\t";
-		if (defined $element2feat && exists $element2feat->{$elementID}) {
-			print $OUT join("\t", @{$element2feat->{$elementID}})."\n";
-		} else {
-			print $OUT "NA\tNA\n";
-			# my $datestring = localtime();					
-			# print "[$datestring] warning: no feature data found for $elementID\n";
-		}
-	}	
+	my ($element2feat, $element2cluster, $element2flags, $nodeFile) = @_;
+	my ($OUT) = Open_FH($nodeFile, "id\tgroupID\tgroup\tlength\tboundary\tflags\n");
+	foreach my $elementID (nsort keys %{$element2cluster}) {
+		my ($groupID, $clusterName) = @{$element2cluster->{$elementID}};
+		my ($length, $boundary) = ('NA', 'NA');
+		($length, $boundary) = @{$element2feat->{$elementID}} if (defined $element2feat && exists $element2feat->{$elementID});
+		print $OUT join("\t", $elementID, $groupID, "$groupID-$clusterName", $length, $boundary, $element2flags->{$elementID})."\n";
+	}
+	close($OUT);
 }
 
-sub Print_results {
-	my ($clusteringOutfile, $groupPrefix) = @_;
-	my $datestring = localtime();					
-	
-	my (%groups);
-	open (my $IN, '<', $clusteringOutfile) or usage("\n\n[$datestring] error: cannot read $clusteringOutfile, exiting\n");
-	my ($groupCount, $singletonCount, $multiCount, $elementCount) = (0, 0, 0, 0);
-	while (my $line = <$IN>) {
-		chomp $line;
-		
-		# do not discriminate between groups with only 1 member and those with >1 for naming, only for counting and summarizing data
-		my @fields = split/\t/, $line;
-		if (scalar @fields == 1) {
-			$singletonCount++;
-		} else {
-			$elementCount+= scalar @fields;
-			$multiCount++;
-		}
-		$groupCount++;			
-		my $formattedCount = sprintf("%04d", $groupCount);
-		my $groupName = "$groupPrefix$formattedCount";
-		foreach my $element (@fields) {
-			push @{$groups{$groupName}}, $element;
+sub Print_edge_data {
+	my ($pairs, $links, $edgeFile) = @_;
+	my ($OUT) = Open_FH($edgeFile, "from\tto\tident\tcov\n");
+	foreach my $idA (nsort keys %{$pairs}) {
+		foreach my $idB (nsort keys %{$pairs->{$idA}}) {
+			next if (not exists $links->{$idA}->{$idB});
+			print $OUT join("\t", $idA, $idB, $pairs->{$idA}->{$idB}->[0], Longer_coverage($pairs->{$idA}->{$idB}))."\n";
 		}
 	}
-	close($IN);	
-	my ($OUT) = Open_FH($clusteringOutfile);
-	foreach my $group (nsort keys %groups) {
-		print $OUT "$group";
-		foreach my $element (@{$groups{$group}}) {
-			print $OUT "\t$element";
-		}
-		print $OUT "\n";
-	}
-		
-	print "[$datestring] grouped $elementCount loci into $multiCount multimember groups\n";
-	print "[$datestring] $singletonCount loci are singletons\n";
+	close($OUT);
 }
 
-sub Remap_sim_values {
-	my ($originalSimFile, $MINTHRESH, $remappedSimFile) = @_;
-	my ($OUT) = Open_FH($remappedSimFile);
-	open(my $IN, '<', $originalSimFile) or usage("\nError: can't open $originalSimFile for reading\n");
-	while (my $line = <$IN>) {
-		chomp $line;
-		my ($ref, $que, $sim) = split/\t/, $line;
-		if ($sim < $MINTHRESH) {
-			my $remapSim = 0; # assign a sim value of 0 if below threshold
-			print $OUT "$ref\t$que\t$remapSim\n";
-		} else {
-			# remap
-			my $remapSim = $sim - $MINTHRESH;
-			print $OUT "$ref\t$que\t$remapSim\n";
-		}
+sub Print_haplotypes {
+	my ($element2rep, $element2cluster, $haplotypeFile) = @_;
+	my %rep2members;
+	foreach my $elementID (keys %{$element2rep}) {
+		push @{$rep2members{$element2rep->{$elementID}}}, $elementID;
 	}
-}
-
-sub Parse_group_file {
-	my ($clusteringOutfile) = @_;
-	my $datestring = localtime();					
-	my %element2group;
-	open (my $IN, '<', $clusteringOutfile) or usage("\n\n[$datestring] error: cannot read $clusteringOutfile, exiting\n");
-	while (my $line = <$IN>) {
-		chomp $line;
-		my (@elements) = split/\t/, $line;
-		my $group = shift @elements;
-		next if (scalar @elements == 1); # skip singletons
-		foreach my $element (@elements) {
-			$element2group{$element} = $group;
-		}
+	my ($OUT) = Open_FH($haplotypeFile, "#haplotype\tgroupID\tname\tmembers\n");
+	foreach my $rep (nsort keys %rep2members) {
+		my ($groupID, $clusterName) = @{$element2cluster->{$rep}};
+		print $OUT join("\t", $rep, $groupID, $clusterName, join(",", nsort @{$rep2members{$rep}}))."\n";
 	}
-	return(\%element2group);	
-}
-
-sub Parse_sim_file {
-	my ($remappedSimFile) = @_;
-	my %elementIDs;
-	open(my $IN, '<', $remappedSimFile) or usage("\nError: can't open $remappedSimFile for reading\n");
-	while (my $line = <$IN>) {
-		chomp $line;
-		my ($refID, $queID, $sim) = split/\t/, $line;
-		$elementIDs{$refID} = 1;
-		$elementIDs{$queID} = 1;
-	}
-	return(\%elementIDs);
+	close($OUT);
 }
 
 sub Parse_feature_file {
@@ -262,15 +707,17 @@ sub Parse_feature_file {
 	open(my $IN, '<', $featureFile) or usage("\nError: can't open $featureFile for reading\n");
 	while (my $line = <$IN>) {
 		chomp $line;
-		my ($contigID, $starshipID, $captainID, $elementBegin, $elementEnd, $elementLength, $strand, $boundaryType, $emptySiteID, $emptyContig, $emptyBegin, $emptyEnd, $emptySeq, $upTSD, $downTSD, $TSDedit, $upTIR, $downTIR, $TIRedit, $nestedInside, $containNested) = split/\t/, $line;
-		push @{$element2feat{$starshipID}}, $elementLength, $boundaryType;
+		next if ($line =~ m/^#/);
+		my ($contigID, $starshipID, $captainID, $elementBegin, $elementEnd, $elementLength, $strand, $boundaryType) = split/\t/, $line;
+		next if (not defined $boundaryType);
+		$element2feat{$starshipID} = [$elementLength, $boundaryType];
 	}
 	return(\%element2feat);
 }
 
 sub Opts_check {
 	my ($opts) = @_;
-	usage() if (exists $opts->{'h'});
+	details() if (exists $opts->{'h'});
 	usage("\nError: no arguments provided\n") if (scalar keys %{$opts} == 0);
 	usage("\nError: please provide a file to --sim\n") if (not defined $opts->{'sim'});
 	usage("\nError: the file provided to --sim does not exist\n") if (! -f $opts->{'sim'});
@@ -280,22 +727,48 @@ sub Opts_check {
 	usage("\nError: please provide directory to --outdir\n") if (not defined $opts->{'outdir'});
 	usage("\nError: the directory provided to --outdir does not exist\n") if (! -d $opts->{'outdir'});
 	usage("\nError: please provide a string to --idtag\n") if (not defined $opts->{'idtag'});
-	if (defined $opts->{'idtag'}) {
-		if ($opts->{'idtag'} =~ m/^sng/) {
-			usage("\nError: the string provided to --idtag cannot begin with 'sng'\n")
-		}
+	if (not defined $opts->{'method'}) {
+		$opts->{'method'} = 'average';
+	} elsif ($opts->{'method'} ne 'average' && $opts->{'method'} ne 'mcl') {
+		usage("\nError: --method must be either 'average' or 'mcl'\n");
 	}
-	if (not defined $opts->{'threads'}) {
-		$opts->{'threads'} = 1;
+	if (not defined $opts->{'pid'}) {
+		$opts->{'pid'} = 80;
+	} elsif (($opts->{'pid'} < 0) || ($opts->{'pid'} > 100)) {
+		usage("\nError: --pid must be between 0 and 100\n");
 	}
-	if (not defined $opts->{'thresh'}) {
-		$opts->{'thresh'} = 0;
-	} elsif (($opts->{'thresh'} < 0)  || ($opts->{'thresh'} > 0.99999999999999999999999)) {
-		usage("\nError: the argument provided to --thresh must range between [0,1)\n");
+	if (not defined $opts->{'cov'}) {
+		$opts->{'cov'} = 0.8;
+	} elsif (($opts->{'cov'} < 0) || ($opts->{'cov'} > 1)) {
+		usage("\nError: --cov must be between 0 and 1\n");
+	}
+	if (not defined $opts->{'support'}) {
+		$opts->{'support'} = 0.75;
+	} elsif (($opts->{'support'} <= 0) || ($opts->{'support'} > 1)) {
+		usage("\nError: --support must be greater than 0 and at most 1\n");
 	}
 	if (not defined $opts->{'infl'}) {
 		$opts->{'infl'} = 1.5;
-	} elsif ($opts->{'infl'} !~ m/\d+\.\d+/) {
-		usage("\nError: the argument provided to --infl must be a float value\n");
+	} elsif ($opts->{'infl'} <= 1) {
+		usage("\nError: --infl must be greater than 1\n");
+	}
+	if (not defined $opts->{'threads'}) {
+		$opts->{'threads'} = 1;
+	} elsif ($opts->{'threads'} < 1) {
+		usage("\nError: --threads must be a positive integer\n");
+	}
+	$opts->{'hapset'} = 1 if (defined $opts->{'happid'} || defined $opts->{'hapcov'} || defined $opts->{'nohap'});
+	if (defined $opts->{'nohap'} && (defined $opts->{'happid'} || defined $opts->{'hapcov'})) {
+		usage("\nError: --nohap cannot be combined with --happid or --hapcov\n");
+	}
+	if (not defined $opts->{'happid'}) {
+		$opts->{'happid'} = 98;
+	} elsif (($opts->{'happid'} < 0) || ($opts->{'happid'} > 100)) {
+		usage("\nError: --happid must be between 0 and 100\n");
+	}
+	if (not defined $opts->{'hapcov'}) {
+		$opts->{'hapcov'} = 0.98;
+	} elsif (($opts->{'hapcov'} < 0) || ($opts->{'hapcov'} > 1)) {
+		usage("\nError: --hapcov must be between 0 and 1\n");
 	}
 }

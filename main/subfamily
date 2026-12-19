@@ -50,12 +50,6 @@ Required, with defaults:
                            count towards the coverage of a pair. alignments
                            below this identity are ignored entirely.
                            (default: 0.8)
---mincov            FLT    min coverage of the longer sequence of a pair for
-                           that pair to receive a nonzero score in the .sim
-                           file. every element is also compared with itself,
-                           so an element with no similarity to any other
-                           element is still grouped, as a subfamily of its own.
-                           (default: 0.8)
 -T, --threads       INT    number of threads.
                            (default: 1)
 
@@ -88,7 +82,6 @@ main: {
 		'length=i',
 		'minlength=i',
 		'minid=f',
-		'mincov=f',
 		'threads|T=i',
 		'tempdir|t=s',
 		'h|help');
@@ -103,7 +96,6 @@ main: {
 	print "--length      $opts{'length'}\n" if ($opts{'region'} ne 'spacer');
 	print "--minlength   $opts{'minlength'}\n" if ($opts{'region'} eq 'spacer');
 	print "--minid       $opts{'minid'}\n";
-	print "--mincov      $opts{'mincov'}\n";
 
 	#######################################
 	#### FORMAT CHECK AND READ IN DATA ####
@@ -183,12 +175,10 @@ main: {
 		my $outbase = "$opts{'outdir'}/$opts{'prefix'}.subfamily.$opts{'region'}";
 		Print_element_file($element2region, "$outbase.elements.tsv");
 		my ($pairCount) = Print_pairs_file($pairwise, \%family2element, $opts{'region'}, "$outbase.pairs.tsv");
-		Print_sim_file($pairwise, \%family2element, $opts{'mincov'}, "$outbase.sim");
 
 		$datestring = localtime();
 		print "[$datestring] printed $pairCount pairwise comparisons to $outbase.pairs.tsv\n";
 		print "[$datestring] printed per-element details to $outbase.elements.tsv\n";
-		print "[$datestring] printed scores for grouping to $outbase.sim\n";
 
 		$datestring = localtime();
 		print "[$datestring] done\n";
@@ -400,12 +390,18 @@ sub Print_pairs_file {
 	my $pairCount = 0;
 
 	# every pair of elements within a family is printed, including pairs with no alignment,
-	# so that a grouping tool never has to guess whether a missing pair failed or was not tried
+	# so that a grouping tool never has to guess whether a missing pair failed or was not tried.
+	# every element is also printed against itself, so that an element with no other element
+	# in its group is still grouped, as a group of its own
 	foreach my $familyID (nsort keys %{$family2element}) {
 		my @elementIDs = nsort keys %{$family2element->{$familyID}};
 		foreach my $idA (@elementIDs) {
 			foreach my $idB (@elementIDs) {
-				next if ($idA eq $idB);
+				if ($idA eq $idB) {
+					my $length = length($family2element->{$familyID}->{$idA});
+					print $OUT join("\t", $idA, $idA, $familyID, "1.0000", "1.0000", "1.0000", $length, $length, $length, $REGION)."\n";
+					next;
+				}
 				my ($ident, $covA, $covB, $alnLen) = (0, 0, 0, 0);
 				($ident, $covA, $covB, $alnLen) = @{$pairwise->{$idA}->{$idB}} if (defined $pairwise->{$idA}->{$idB});
 				print $OUT join("\t", $idA, $idB, $familyID, sprintf("%.4f", $ident), sprintf("%.4f", $covA), sprintf("%.4f", $covB), $alnLen, length($family2element->{$familyID}->{$idA}), length($family2element->{$familyID}->{$idB}), $REGION)."\n";
@@ -416,33 +412,6 @@ sub Print_pairs_file {
 	return($pairCount);
 }
 
-sub Print_sim_file {
-	my ($pairwise, $family2element, $MINCOV, $outfile) = @_;
-	my ($OUT) = Open_FH($outfile);
-
-	# a pair only scores if the longer of the two sequences is covered, so that a short
-	# shared stretch cannot by itself place two elements in the same subfamily
-	foreach my $familyID (nsort keys %{$family2element}) {
-		my @elementIDs = nsort keys %{$family2element->{$familyID}};
-		foreach my $idA (@elementIDs) {
-			# every element is compared with itself so that elements with no similarity to any
-			# other element are still grouped, as subfamilies of their own
-			print $OUT "$idA\t$idA\t1.0000\n";
-			foreach my $idB (@elementIDs) {
-				next if ($idA eq $idB);
-				my $score = 0;
-				if (defined $pairwise->{$idA}->{$idB}) {
-					my ($ident, $covA, $covB, $alnLen) = @{$pairwise->{$idA}->{$idB}};
-					my $lenA = length($family2element->{$familyID}->{$idA});
-					my $lenB = length($family2element->{$familyID}->{$idB});
-					my $covLonger = ($lenA >= $lenB) ? $covA : $covB;
-					$score = $ident if ($covLonger >= $MINCOV);
-				}
-				print $OUT "$idA\t$idB\t".sprintf("%.4f", $score)."\n";
-			}
-		}
-	}
-}
 
 sub Opts_check {
 	my ($opts) = @_;
@@ -476,11 +445,6 @@ sub Opts_check {
 		$opts->{'minid'} = 0.8;
 	} elsif (($opts->{'minid'} < 0) || ($opts->{'minid'} > 1)) {
 		usage("\nError: --minid must be between 0 and 1\n");
-	}
-	if (not defined $opts->{'mincov'}) {
-		$opts->{'mincov'} = 0.8;
-	} elsif (($opts->{'mincov'} < 0) || ($opts->{'mincov'} > 1)) {
-		usage("\nError: --mincov must be between 0 and 1\n");
 	}
 	$opts->{'threads'} = 1 if (not defined $opts->{'threads'});
 	if (not defined $opts->{'tempdir'}) {

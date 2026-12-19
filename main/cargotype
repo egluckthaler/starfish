@@ -39,12 +39,6 @@ Required, with defaults:
 --hsp               INT    min length in bp of a local alignment for it to
                            count towards identity and coverage.
                            (default: 100)
---mincov            FLT    min coverage of the longer sequence in a pair for
-                           that pair to receive a nonzero score in the .sim
-                           file. every element is also compared with itself,
-                           so an element with no similarity to any other
-                           element is still grouped, as a cargotype of its own.
-                           (default: 0.80)
 --nucmeropts        STR    options to pass to nucmer.
                            (default: '--maxmatch --minmatch 15 --mincluster 40
                            --breaklen 500')
@@ -94,23 +88,20 @@ length, and coverage is the fraction of each cargo's unmasked bases they cover.
 output files:
 <prefix>.cargotype.pairs.tsv     every pair of compared elements within a group,
                                  in both directions, including pairs with no
-                                 alignment: idA, idB, groupID, ident, covA,
-                                 covB, alnlen, lenA, lenB, region. alnlen is
-                                 the number of covered bases of idA. ident and
+                                 alignment, and every element compared with
+                                 itself: idA, idB, groupID, ident, covA, covB,
+                                 alnlen, lenA, lenB, region. alnlen is the
+                                 number of covered bases of idA. ident and
                                  coverage are fractions between 0 and 1.
 <prefix>.cargotype.elements.tsv  every element with a captain, with its
                                  status ('compared' or 'failed'), the reason
                                  it failed, cargo length, masked bases and
                                  nested elements.
-<prefix>.cargotype.sim           3 column tsv: idA, idB, score, for grouping
-                                 with starfish group. score is ident if the
-                                 coverage of the longer of the two cargos is
-                                 >= --mincov, otherwise 0.
 
 cargotypes are groups of elements within a subfamily that share >= 80%
 nucleotide identity across local alignments totalling >= 80% coverage of
 the longer of their two cargos, e.g.:
-starfish group -m mcl -s <prefix>.cargotype.sim -i ct -t 0.8 -o <outdir>
+starfish group -s <prefix>.cargotype.pairs.tsv -i ct -o <outdir>
 
 /;
 	eval { usage() };
@@ -130,7 +121,6 @@ main: {
 		'minlength=i',
 		'pid=i',
 		'hsp=i',
-		'mincov=f',
 		'nucmeropts=s',
 		'threads|T=i',
 		'tempdir|t=s',
@@ -145,7 +135,6 @@ main: {
 --minlength   $opts{'minlength'}
 --pid         $opts{'pid'}
 --hsp         $opts{'hsp'}
---mincov      $opts{'mincov'}
 nucmer        $opts{'nucmeropts'}\n";
 
 	#######################################
@@ -226,12 +215,10 @@ nucmer        $opts{'nucmeropts'}\n";
 		my $outbase = "$opts{'outdir'}/$opts{'prefix'}.cargotype";
 		Print_element_file($element2cargo, "$outbase.elements.tsv");
 		my ($pairCount) = Print_pairs_file($pairwise, \%group2element, "$outbase.pairs.tsv");
-		Print_sim_file($pairwise, \%group2element, $opts{'mincov'}, "$outbase.sim");
 
 		$datestring = localtime();
 		print "[$datestring] printed $pairCount pairwise comparisons to $outbase.pairs.tsv\n";
 		print "[$datestring] printed per-element details to $outbase.elements.tsv\n";
-		print "[$datestring] printed scores for grouping to $outbase.sim\n";
 
 		$datestring = localtime();
 		print "[$datestring] done\n";
@@ -510,12 +497,18 @@ sub Print_pairs_file {
 
 	# every pair of elements within a group is printed, including pairs with no alignment,
 	# so that a grouping tool never has to guess whether a missing pair failed or was not tried.
+	# every element is also printed against itself, so that an element with no other element
+	# in its group is still grouped, as a group of its own.
 	# lenA and lenB are unmasked cargo lengths, i.e., the denominators of covA and covB
 	foreach my $groupID (nsort keys %{$group2element}) {
 		my @elementIDs = nsort keys %{$group2element->{$groupID}};
 		foreach my $idA (@elementIDs) {
 			foreach my $idB (@elementIDs) {
-				next if ($idA eq $idB);
+				if ($idA eq $idB) {
+					my $length = Unmasked_length($group2element->{$groupID}->{$idA});
+					print $OUT join("\t", $idA, $idA, $groupID, "1.0000", "1.0000", "1.0000", $length, $length, $length, 'cargo')."\n";
+					next;
+				}
 				my ($ident, $covA, $covB, $alnLen) = (0, 0, 0, 0);
 				($ident, $covA, $covB, $alnLen) = @{$pairwise->{$idA}->{$idB}} if (defined $pairwise->{$idA}->{$idB});
 				print $OUT join("\t", $idA, $idB, $groupID, sprintf("%.4f", $ident), sprintf("%.4f", $covA), sprintf("%.4f", $covB), $alnLen, Unmasked_length($group2element->{$groupID}->{$idA}), Unmasked_length($group2element->{$groupID}->{$idB}), 'cargo')."\n";
@@ -526,34 +519,6 @@ sub Print_pairs_file {
 	return($pairCount);
 }
 
-sub Print_sim_file {
-	my ($pairwise, $group2element, $MINCOV, $outfile) = @_;
-	my ($OUT) = Open_FH($outfile);
-
-	# a pair only scores if the longer of the two cargos is covered, so that a short
-	# shared stretch at high identity cannot by itself place two elements in the same
-	# cargotype, and so that a short cargo contained within a long one does not link to it
-	foreach my $groupID (nsort keys %{$group2element}) {
-		my @elementIDs = nsort keys %{$group2element->{$groupID}};
-		foreach my $idA (@elementIDs) {
-			# every element is compared with itself so that elements with no similarity to any
-			# other element are still grouped, as cargotypes of their own
-			print $OUT "$idA\t$idA\t1.0000\n";
-			foreach my $idB (@elementIDs) {
-				next if ($idA eq $idB);
-				my $score = 0;
-				if (defined $pairwise->{$idA}->{$idB}) {
-					my ($ident, $covA, $covB, $alnLen) = @{$pairwise->{$idA}->{$idB}};
-					my $lenA = Unmasked_length($group2element->{$groupID}->{$idA});
-					my $lenB = Unmasked_length($group2element->{$groupID}->{$idB});
-					my $covLonger = ($lenA >= $lenB) ? $covA : $covB;
-					$score = $ident if ($covLonger >= $MINCOV);
-				}
-				print $OUT "$idA\t$idB\t".sprintf("%.4f", $score)."\n";
-			}
-		}
-	}
-}
 
 sub Opts_check {
 	my ($opts) = @_;
@@ -582,11 +547,6 @@ sub Opts_check {
 		$opts->{'hsp'} = 100;
 	} elsif ($opts->{'hsp'} < 1) {
 		usage("\nError: --hsp must be a positive integer\n");
-	}
-	if (not defined $opts->{'mincov'}) {
-		$opts->{'mincov'} = 0.80;
-	} elsif (($opts->{'mincov'} < 0) || ($opts->{'mincov'} > 1)) {
-		usage("\nError: --mincov must be between 0 and 1\n");
 	}
 	$opts->{'nucmeropts'} = '--maxmatch --minmatch 15 --mincluster 40 --breaklen 500' if (not defined $opts->{'nucmeropts'});
 	$opts->{'threads'} = 1 if (not defined $opts->{'threads'});

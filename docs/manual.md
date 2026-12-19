@@ -27,7 +27,7 @@ TIP: If you set up ```starfish```'s command auto-completion, you can use the tab
 
 ## *Starship* classification framework
 
-*Starships* are currently classified into phylogenetic families that are named after the first element in that family to be described [Gluck-Thaler and Vogan 2024](https://academic.oup.com/nar/article/52/10/5496/7660083). Membership to a family is determined by placing a captain on the reference captain phylogeny (see ```starfish family```). Family IDs in the reference set end in "Family" (e.g., ```CephalusFamily```, or ```UndescribedFamily12``` for families without a described type element), so that they read unambiguously at the start of combined IDs such as ```CephalusFamily-sf0001```. The labels ```unassigned``` and ```no_family``` are statuses, not families, and carry no suffix. Each family is further subdivided into "subfamilies": lineages of elements within a family that maintain approximately 80% nucleotide identity across 100% of the length of their mobilisation component, i.e., the captain and its termini (see ```starfish subfamily```). Subfamilies replace the element "naves" ("navis", singular) used in starfish v1, which were based on orthology relationships between captain YRs. Elements from the same subfamily typically have the same target site, although may carry different cargo. It is therefore useful to further group *Starships* based on pairwise similarities between their cargo sequences (see ```starfish sim``` and ```starfish group```). This lets you distinguish between elements piloted by closely related captains but that carry different cargo.
+*Starships* are currently classified into phylogenetic families that are named after the first element in that family to be described [Gluck-Thaler and Vogan 2024](https://academic.oup.com/nar/article/52/10/5496/7660083). Membership to a family is determined by placing a captain on the reference captain phylogeny (see ```starfish family```). Family IDs in the reference set end in "Family" (e.g., ```CephalusFamily```, or ```UndescribedFamily12``` for families without a described type element), so that they read unambiguously at the start of combined IDs such as ```CephalusFamily-sf0001```. The labels ```unassigned``` and ```no_family``` are statuses, not families, and carry no suffix. Each family is further subdivided into "subfamilies": lineages of elements within a family that maintain approximately 80% nucleotide identity across 100% of the length of their mobilisation component, i.e., the captain and its termini (see ```starfish subfamily```). Subfamilies replace the element "naves" ("navis", singular) used in starfish v1, which were based on orthology relationships between captain YRs. Elements from the same subfamily typically have the same target site, although may carry different cargo. It is therefore useful to further group *Starships* into cargotypes based on pairwise similarities between their cargo sequences (see ```starfish cargotype``` and ```starfish group```). This lets you distinguish between elements piloted by closely related captains but that carry different cargo.
 
 | Superfamily | Family | Subfamily |
 |:---|:---|:---|
@@ -514,12 +514,6 @@ Required, with defaults:
                            count towards the coverage of a pair. alignments
                            below this identity are ignored entirely.
                            (default: 0.8)
---mincov            FLT    min coverage of the longer sequence of a pair for
-                           that pair to receive a nonzero score in the .sim
-                           file. every element is also compared with itself,
-                           so an element with no similarity to any other
-                           element is still grouped, as a subfamily of its own.
-                           (default: 0.8)
 -T, --threads       INT    number of threads.
                            (default: 1)
 
@@ -541,7 +535,7 @@ All regions are oriented 5' to 3' with respect to the captain, so elements on ei
 
 Elements are only ever compared with other elements of the same family. All elements with a captain are reported in the ```.elements.tsv``` file, including those that were not compared, so that no element is silently dropped: elements with no entry in ```--family``` are labeled 'unassigned'; elements whose region could not be retrieved are labeled 'failed', with the reason.
 
-Alignments are calculated with ```blastn```. Any individual alignment below ```--minid``` is discarded, so that divergent stretches cannot be stitched together into an apparently well covered pair. For each pair, the highest scoring set of non-overlapping alignments on a single strand is retained from those that remain, and identity and coverage are calculated across that set. Pairwise measurements are written to a ```.pairs.tsv``` file, which reports the coverage of both sequences, and similarity scores for ```starfish group``` to a ```.sim``` file, in which a pair only scores if the longer of the two sequences is covered by at least ```--mincov```. The default ```--minid 0.8``` with ```--mincov 0.8``` is the 80:80 criterion. Every element is also compared with itself, so an element with no similarity to any other element is still grouped, as a subfamily of its own.
+Alignments are calculated with ```blastn```. Any individual alignment below ```--minid``` is discarded, so that divergent stretches cannot be stitched together into an apparently well covered pair. For each pair, the highest scoring set of non-overlapping alignments on a single strand is retained from those that remain, and identity and coverage are calculated across that set. Pairwise measurements are written to a ```.pairs.tsv``` file, which reports the identity and the coverage of both sequences for every pair of elements in the same family, including pairs with no alignment, for ```starfish group``` to cluster. With ```starfish group```'s defaults, a pair is linked if at least 80% of the longer of the two sequences is covered by alignments of at least ```--minid``` identity, i.e., the 80:80 criterion. Every element is also compared with itself, so an element with no similarity to any other element is still grouped, as a subfamily of its own.
 
 ## ```cargotype```
 ```
@@ -570,12 +564,6 @@ Required, with defaults:
 --hsp               INT    min length in bp of a local alignment for it to
                            count towards identity and coverage.
                            (default: 100)
---mincov            FLT    min coverage of the longer sequence in a pair for
-                           that pair to receive a nonzero score in the .sim
-                           file. every element is also compared with itself,
-                           so an element with no similarity to any other
-                           element is still grouped, as a cargotype of its own.
-                           (default: 0.80)
 --nucmeropts        STR    options to pass to nucmer.
                            (default: '--maxmatch --minmatch 15 --mincluster 40
                            --breaklen 500')
@@ -596,35 +584,63 @@ Elements are only ever compared with other elements of the same group, as given 
 
 **Nested elements.** Any element whose coordinates lie entirely within the cargo of another element is masked with Ns in that element's cargo, and masked bases are excluded from both its cargo length and its coverage. An element that carries a nested element is therefore compared on its own cargo only, and will be placed in the same cargotype as an otherwise identical element that lacks the nested element. Nested elements are compared separately, as elements in their own right. The IDs of the nested elements in each element's cargo and the number of masked bases are reported in the ```.elements.tsv``` file, so that elements of the same cargotype that differ by a nested insertion can still be told apart.
 
-All cargo sequences of a group are aligned against each other with ```nucmer``` (by default ```--maxmatch --minmatch 15 --mincluster 40 --breaklen 500```, so that identical or repeated cargo is not missed and diverged stretches are still seeded), keeping local alignments of at least ```--pid``` identity and ```--hsp``` bp. Coverage is the fraction of each cargo's unmasked bases covered by the union of those alignments, so a stretch of cargo that matches more than one place in the other element counts once, and only once. Identity is taken per base: each covered base takes the identity of the best alignment covering it, and the mean is weighted across the covered bases of both elements. Alignments on both strands are considered, so an inverted stretch of cargo still counts. Pairwise measurements are written to a ```.pairs.tsv``` file, and similarity scores for ```starfish group``` to a ```.sim``` file, in which a pair only scores if the longer of the two cargos is covered by at least ```--mincov```, so that a short cargo contained within a long one does not link to it. Every element is also compared with itself, so an element with no similarity to any other element is still grouped, as a cargotype of its own.
+All cargo sequences of a group are aligned against each other with ```nucmer``` (by default ```--maxmatch --minmatch 15 --mincluster 40 --breaklen 500```, so that identical or repeated cargo is not missed and diverged stretches are still seeded), keeping local alignments of at least ```--pid``` identity and ```--hsp``` bp. Coverage is the fraction of each cargo's unmasked bases covered by the union of those alignments, so a stretch of cargo that matches more than one place in the other element counts once, and only once. Identity is taken per base: each covered base takes the identity of the best alignment covering it, and the mean is weighted across the covered bases of both elements. Alignments on both strands are considered, so an inverted stretch of cargo still counts. Pairwise measurements are written to a ```.pairs.tsv``` file, for every pair of elements in the same group, including pairs with no alignment, for ```starfish group``` to cluster. ```starfish group``` links a pair only if the longer of the two cargos is covered, so that a short cargo contained within a long one does not link to it. Every element is also compared with itself, so an element with no similarity to any other element is still grouped, as a cargotype of its own.
 
 ## ```group```
 ```
 usage: starfish group [args]
 
-sort captains or elements into homologous groups using mcl.
+group elements into subfamilies or cargotypes.
 
 Required:
--s, --sim         FILE   3-column tsv: refID, queID, similarity.
-                         (e.g., output by starfish sim)
+-s, --sim         FILE   pairwise tsv with a groupID column.
+                         (.pairs.tsv output by starfish subfamily or cargotype)
 -i, --idtag       STR    string used as a prefix to name groups.
 -o, --outdir      DIR    output directory.
 
 Required, with defaults:
--t, --thresh      FLT    min similarity threshold [0-1).
-                         (default: 0)
+-m, --method      STR    clustering method, either 'average' or 'mcl'.
+                         (default: average)
+-p, --pid         INT    min percent identity for a pair to be linked.
+                         (default: 80)
+-c, --cov         FLT    min coverage of the longer sequence of a pair for
+                         the pair to be linked [0-1].
+                         (default: 0.8)
+-S, --support     FLT    min fraction of linked pairs between two groups for
+                         them to be merged, if --method average (0-1].
+                         (default: 0.75)
+
+Required, with defaults, if --method mcl:
+-I, --infl        FLT    inflation parameter.
+                         (default: 1.5)
 -T, --threads     INT    number of threads.
                          (default: 1)
--I, --infl        FLT    inflation paramenter.
-                         (default: 1.5)
+
+Required, with defaults, if --sim is output by starfish cargotype:
+--happid          INT    min percent identity for two elements to be
+                         haplotypes of each other.
+                         (default: 98)
+--hapcov          FLT    min coverage of both sequences for two elements to
+                         be haplotypes of each other [0-1].
+                         (default: 0.98)
 
 Optional:
+--nohap                  do not collapse haplotypes before grouping.
 -f, --feat        FILE   .feat file.
-                         (output by starfish summarize; if comparing elements)
+                         (output by starfish summarize; adds element length
+                         and boundary type to the nodes file)
 -h, --help               print more details and exit.
 ```
 
-This command sorts captains and elements into groups using the ```mcl``` algorithm and a user-provided ```--sim``` file with all pairwise similarities between entities. Higher inflation values mean more starting nodes for clustering, and thus will result in a more fine-grained analysis. As recommended by the mcl manual, if a minimum threshold is specified, each value ```x``` will be remapped to value ```y``` where ```y = x - threshold```. When remapping, values below threshold are ignored. Entities not part of a multi-member group are automatically assigned the id prefix 'sng' for singleton. The prefix of the ```--sim``` file will automatically be parsed and used as a prefix to name all output files for good record keeping. 
+This command groups elements into subfamilies or cargotypes, using the ```.pairs.tsv``` file written by ```starfish subfamily``` or ```starfish cargotype```. A pair of elements is linked if its identity is at least ```--pid``` and at least ```--cov``` of the longer of its two sequences is covered; the defaults are the 80:80 criterion for both subfamilies and cargotypes. Every pair of elements within a groupID must be present in the ```.pairs.tsv``` file, including pairs with no alignment, so that a missing pair is never mistaken for a pair that failed; the run stops with an error if any pair is missing.
+
+Elements are only ever grouped with elements of the same groupID, so subfamilies are formed within families, and cargotypes within subfamilies. Group numbering restarts within each groupID, so group names are only unique together with their groupID: use ```aux/mergeGroupfiles.pl``` to combine them into a single ID, e.g., ```CephalusFamily-sf0001-ct0001```.
+
+By default, groups are formed by average linkage: each element starts in a group of its own, and the two groups with the highest fraction of linked pairs between them are merged, as long as that fraction is at least ```--support```. Ties are broken by mean similarity, then by group size, then by element name, so the same input always gives the same groups. Average linkage tolerates the odd pair that fails to link inside an otherwise well connected group, while two groups joined by a single element that links to both are kept apart. ```--support 1``` requires every pair of elements in a group to be linked. Alternatively, ```--method mcl``` clusters linked pairs with ```mcl```, weighted by identity x coverage.
+
+Haplotypes are near identical copies of the same element. When grouping cargotypes, elements that share at least ```--happid``` identity across at least ```--hapcov``` of both sequences are first collapsed into a single haplotype, represented by its longest element, so that lineages sampled many times over do not outweigh lineages sampled once. All members of a haplotype are placed in the same cargotype, and haplotypes are listed in the ```.haplotypes.txt``` file. Use ```--nohap``` to turn this off. Haplotypes are not collapsed when grouping subfamilies.
+
+Each run writes quality control files that make edge cases visible. The ```.group_qc.tsv``` file reports, for each group, the fraction of its pairs that are linked, the min and median identity and coverage of its pairs, the number of non-transitive triplets (A linked to B and B linked to C, but A not linked to C), and the number of bridge elements, whose removal would split the group's links into pieces. The ```.element_qc.tsv``` file reports, for each element, the fraction of its own group it is linked to, the other group it is most linked to, and flags elements that are 'weak' (linked to less than ```--support``` of its own group), 'ambiguous' (linked to another group almost as well as to its own), 'bridge' elements, and 'singleton's. Output files are named after ```--sim``` (without .pairs.tsv), followed by ```S<support>``` for average linkage or ```I<infl>``` for mcl, e.g., ```macpha6.cargotype.S0.75.mcl```.
 
 ## ```extend```
 ```
