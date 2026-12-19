@@ -201,8 +201,10 @@ element_finder(){
         else print $0 "\t169,169,169";
     }' elementFinder/macpha6.elements.bed > elementFinder/macpha6.elements.color.bed
 
-    # assign captains to families by placing them on the reference captain tree
-    sf family family -T "$THREADS" -q geneFinder/macpha6_tyr.filt_intersect.fas -x macpha6_tyr -o elementFinder/
+    # assign captains to families by placing them on the reference captain tree.
+    # -s 0 turns the placement bootstrap off: it is on by default, but 100 replicates
+    # dominate this job's runtime and the family calls here do not depend on it
+    sf family family -T "$THREADS" -s 0 -q geneFinder/macpha6_tyr.filt_intersect.fas -x macpha6_tyr -o elementFinder/
 
     # replace captain IDs with starship IDs
     grep -P '\tcap\t' elementFinder/macpha6.elements.bed | cut -f4,7 > elementFinder/macpha6.cap2ship.txt
