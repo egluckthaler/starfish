@@ -46,12 +46,16 @@ Required, with defaults:
                            (default: 1000; ignored if --region spacer)
 --minlength         INT    min length in bp of a 'spacer' region to compare.
                            (default: 100)
---mincov            FLT    min coverage of both sequences in a pair for that
-                           pair to receive a nonzero score in the .sim file.
-                           every element is also compared with itself, so an
-                           element with no similarity to any other element is
-                           still grouped, as a subfamily of its own.
-                           (default: 0.95)
+--minid             FLT    min identity of an individual alignment for it to
+                           count towards the coverage of a pair. alignments
+                           below this identity are ignored entirely.
+                           (default: 0.8)
+--mincov            FLT    min coverage of the longer sequence of a pair for
+                           that pair to receive a nonzero score in the .sim
+                           file. every element is also compared with itself,
+                           so an element with no similarity to any other
+                           element is still grouped, as a subfamily of its own.
+                           (default: 0.8)
 -T, --threads       INT    number of threads.
                            (default: 1)
 
@@ -83,6 +87,7 @@ main: {
 		'outdir|o=s',
 		'length=i',
 		'minlength=i',
+		'minid=f',
 		'mincov=f',
 		'threads|T=i',
 		'tempdir|t=s',
@@ -97,6 +102,7 @@ main: {
 --region      $opts{'region'}\n";
 	print "--length      $opts{'length'}\n" if ($opts{'region'} ne 'spacer');
 	print "--minlength   $opts{'minlength'}\n" if ($opts{'region'} eq 'spacer');
+	print "--minid       $opts{'minid'}\n";
 	print "--mincov      $opts{'mincov'}\n";
 
 	#######################################
@@ -165,7 +171,7 @@ main: {
 		print "[$datestring] aligning all pairs of elements within each of ".scalar(keys %family2element)." families with blastn..\n";
 
 		# structured: {idA}{idB} = [ident, covA, covB, alnlen]
-		my ($pairwise) = Align_all_pairs_by_family(\%family2element, $opts{'tempdir'}, $opts{'prefix'}, $opts{'region'}, $opts{'threads'});
+		my ($pairwise) = Align_all_pairs_by_family(\%family2element, $opts{'tempdir'}, $opts{'prefix'}, $opts{'region'}, $opts{'minid'}, $opts{'threads'});
 
 	#######################
 	#### PRINT RESULTS ####
@@ -271,7 +277,7 @@ sub Parse_region_sequence {
 }
 
 sub Align_all_pairs_by_family {
-	my ($family2element, $TEMPDIR, $PREFIX, $REGION, $THREADS) = @_;
+	my ($family2element, $TEMPDIR, $PREFIX, $REGION, $MINID, $THREADS) = @_;
 	my %pairwise;
 
 	# all sequence and blast files are temporary: only the measurements are kept
@@ -325,7 +331,7 @@ sub Align_all_pairs_by_family {
 			foreach my $idB (keys %{$hsps{$idA}}) {
 				my ($bestIdent, $bestCovA, $bestCovB, $bestAlnLen, $bestAligned) = (0, 0, 0, 0, 0);
 				foreach my $strand (keys %{$hsps{$idA}{$idB}}) {
-					my ($ident, $alnLen, $coveredA, $coveredB) = Stitch_hsps($hsps{$idA}{$idB}{$strand});
+					my ($ident, $alnLen, $coveredA, $coveredB) = Stitch_hsps($hsps{$idA}{$idB}{$strand}, $MINID);
 					# the strand with the most aligned bases wins, so that an inverted repeat cannot mask the true relationship
 					if ($coveredA > $bestAligned) {
 						$bestAligned = $coveredA;
@@ -345,7 +351,7 @@ sub Align_all_pairs_by_family {
 }
 
 sub Stitch_hsps {
-	my ($hspsRef) = @_;
+	my ($hspsRef, $MINID) = @_;
 	my (@acceptedA, @acceptedB);
 	my ($ident, $alnLen, $coveredA, $coveredB) = (0, 0, 0, 0);
 
@@ -354,6 +360,9 @@ sub Stitch_hsps {
 	foreach my $hsp (sort {$b->[0] <=> $a->[0]} @{$hspsRef}) {
 		my ($bitscore, $qstart, $qend, $sstart, $send, $length, $nident) = @{$hsp};
 		($qstart, $qend) = ($qend, $qstart) if ($qstart > $qend);
+		# an alignment that is itself below --minid never counts towards coverage, so that
+		# divergent stretches cannot be stitched together into an apparently well covered pair
+		next if (($length == 0) || (($nident / $length) < $MINID));
 		next if (Overlaps_any($qstart, $qend, \@acceptedA));
 		next if (Overlaps_any($sstart, $send, \@acceptedB));
 		push @acceptedA, [$qstart, $qend];
@@ -411,8 +420,8 @@ sub Print_sim_file {
 	my ($pairwise, $family2element, $MINCOV, $outfile) = @_;
 	my ($OUT) = Open_FH($outfile);
 
-	# a pair only scores if both sequences are covered, so that a short shared stretch
-	# at high identity cannot by itself place two elements in the same subfamily
+	# a pair only scores if the longer of the two sequences is covered, so that a short
+	# shared stretch cannot by itself place two elements in the same subfamily
 	foreach my $familyID (nsort keys %{$family2element}) {
 		my @elementIDs = nsort keys %{$family2element->{$familyID}};
 		foreach my $idA (@elementIDs) {
@@ -424,7 +433,10 @@ sub Print_sim_file {
 				my $score = 0;
 				if (defined $pairwise->{$idA}->{$idB}) {
 					my ($ident, $covA, $covB, $alnLen) = @{$pairwise->{$idA}->{$idB}};
-					$score = $ident if (($covA >= $MINCOV) && ($covB >= $MINCOV));
+					my $lenA = length($family2element->{$familyID}->{$idA});
+					my $lenB = length($family2element->{$familyID}->{$idB});
+					my $covLonger = ($lenA >= $lenB) ? $covA : $covB;
+					$score = $ident if ($covLonger >= $MINCOV);
 				}
 				print $OUT "$idA\t$idB\t".sprintf("%.4f", $score)."\n";
 			}
@@ -460,8 +472,13 @@ sub Opts_check {
 	} elsif ($opts->{'minlength'} < 1) {
 		usage("\nError: --minlength must be a positive integer\n");
 	}
+	if (not defined $opts->{'minid'}) {
+		$opts->{'minid'} = 0.8;
+	} elsif (($opts->{'minid'} < 0) || ($opts->{'minid'} > 1)) {
+		usage("\nError: --minid must be between 0 and 1\n");
+	}
 	if (not defined $opts->{'mincov'}) {
-		$opts->{'mincov'} = 0.95;
+		$opts->{'mincov'} = 0.8;
 	} elsif (($opts->{'mincov'} < 0) || ($opts->{'mincov'} > 1)) {
 		usage("\nError: --mincov must be between 0 and 1\n");
 	}
