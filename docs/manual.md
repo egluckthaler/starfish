@@ -333,6 +333,20 @@ Optional:
                          (default: no_family)
 --graft                  also write <prefix>.placed.newick, the reference tree
                          with queries grafted onto their best placements.
+-t, --taxonomy    FILE   2 column tsv: reference captainID, familyID. Overrides
+                         the reference set's own taxonomy file, so that captains
+                         can be re-called under updated family names without
+                         editing the reference set.
+--reclassify             skip alignment and placement and re-call families from
+                         the placements in --jplace, using the taxonomy in
+                         --taxonomy or --refdir. Does not need --query.
+-j, --jplace      FILE   <prefix>.jplace file of a previous run. Only with
+                         --reclassify.
+-p, --placementData FILE
+                         <prefix>.placementData.tsv file of that same run.
+                         Carries over each query's alignment coverage and
+                         bootstrap replicates. Only with --reclassify; if
+                         omitted, neither is reported.
 --graftEach              also write <prefix>.placedTrees/, one tree per query,
                          each holding the reference tree and that query alone.
                          Writes one file of roughly the reference tree's size
@@ -344,7 +358,9 @@ Optional:
 
 This command assigns each query captain to a *Starship* family by placing it on the reference captain phylogeny shipped with starfish, rather than by similarity to a profile HMM. Queries are added to the reference alignment with ```mafft```, placed on the reference tree with ```epa-ng```, and each placement is assigned a family with ```gappa examine assign```.
 
-A family is called when the likelihood weight of the placements within that family reaches ```--minLWR```, and the query's status is then 'assigned'. Otherwise the status records why no family was called: 'no_family' if the query instead places among reference captains that belong to no family, 'outgroup' if it places on the outgroup, 'fragment' if it covers less than ```--minCov``` of the reference alignment and so was never placed, 'ambiguous' if its weight is spread across more than one family, and 'failed' if the query passed the coverage floor but no placement came back for it. Every query that is not assigned is written as ```unassigned``` in the .family.txt file, the same label ```starfish subfamily``` uses for an element with no family; the status and the evidence behind each call, including the two best families and their weights, are in the accompanying .family.tsv file.
+A family is called when the likelihood weight of the placements within that family reaches ```--minLWR```, and the query's status is then 'assigned'. Otherwise the status records why no family was called: 'no_family' if the query instead places among reference captains that belong to no family, 'outgroup' if it places on the outgroup, 'fragment' if it covers less than ```--minCov``` of the reference alignment and so was never placed, 'ambiguous' if its weight is spread across more than one family, and 'failed' if the query passed the coverage floor but no placement came back for it. A placement is made against the reference tree and does not depend on the family labels, so family names can be changed without placing anything again: ```--reclassify``` re-calls every captain from a previous run's placements under the taxonomy given to ```--taxonomy```, in seconds rather than minutes. It is a switch rather than a file, and expects that run's two output files under their own options: ```--jplace``` for the placements, and ```--placementData``` for ```<prefix>.placementData.tsv```, which holds the alignment coverage and the bootstrap replicates' edges so that both columns survive; the bootstrap is re-scored under the new labels rather than re-run. ```--jplace``` is required, ```--placementData``` is not: without it a reclassify run still works, but reports no coverage and no bootstrap.
+
+Every query that is not assigned is written as ```unassigned``` in the .family.txt file, the same label ```starfish subfamily``` uses for an element with no family; the status and the evidence behind each call, including the two best families and their weights, are in the accompanying .family.tsv file.
 
 By default each assignment is also scored with 100 bootstrap replicates of the reference alignment columns. This is the slowest part of the command and scales with the number of replicates rather than the number of queries, so ```--support 0``` turns it off. Branch support values from the reference tree are reported as well, but are better read as context than used as a filter.
 

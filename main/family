@@ -20,12 +20,17 @@ assign captains to families by phylogenetic placement on a reference tree.
 
 Required:
 -q, --query       FILE   FASTA file of captain amino acid sequences.
+                         (not needed with --reclassify)
 -x, --prefix      STR    prefix for naming all output files.
 -o, --outdir      DIR    output directory.
 
 Required, with defaults:
 -r, --refdir      DIR    directory with the captain reference set.
                          (default: <starfish>\/db\/captainRefs)
+-t, --taxonomy    FILE   2 column tsv: reference captainID, familyID. Overrides
+                         the reference set's own taxonomy file, so that captains
+                         can be re-called under updated family names without
+                         editing the reference set.
 -l, --minLWR      FLT    minimum likelihood weight needed to call a family.
                          (default: 0.9)
 -c, --minCov      FLT    minimum fraction of reference alignment columns a
@@ -35,9 +40,19 @@ Required, with defaults:
 -T, --threads     INT    number of threads to use for parallel processes.
                          (default: 6)
 
+Required, if --reclassify:
+-j, --jplace      FILE   <prefix>.jplace file of a previous run.
+-p, --placementData FILE
+                         <prefix>.placementData.tsv file of that same run.
+                         Carries over each query's alignment coverage and
+                         bootstrap replicates. If omitted, neither is reported.
+
 Optional:
 --noFamilyLabel   STR    label the reference set uses for captains in no family.
                          (default: no_family)
+--reclassify             skip alignment and placement and re-call families from
+                         the placements in --jplace, using the taxonomy in
+                         --taxonomy or --refdir. Does not need --query.
 --graft                  also write <prefix>.placed.newick, the reference tree
                          with queries grafted onto their best placements.
 --graftEach              also write <prefix>.placedTrees\/, one tree per query,
@@ -70,6 +85,10 @@ main: {
 		'minCov|mincov|c=f',
 		'support|s=i',
 		'threads|T=i',
+		'taxonomy|t=s',
+		'reclassify',
+		'jplace|j=s',
+		'placementData|placementdata|p=s',
 		'noFamilyLabel=s',
 		'graft',
 		'graftEach|grafteach',
@@ -77,18 +96,24 @@ main: {
 		'h|help');
 	Opts_check(\%opts);
 
-	# check dependencies
-	my @commandlines = ("mafft", "epa-ng", "gappa");
+	# check dependencies. reclassifying only re-runs gappa
+	my $RECLASSIFY = (exists $opts{'reclassify'}) ? 1 : 0;
+	my $RECLASSIFY_EDGES = undef;
+	my $BOOTSTRAP_EDGES = undef;
+	my @commandlines = ($RECLASSIFY == 1) ? ("gappa") : ("mafft", "epa-ng", "gappa");
 	Commandline_check(\@commandlines);
 
 	# reference files
-	my %ref = Ref_files($opts{'refdir'});
+	my %ref = Ref_files($opts{'refdir'}, $opts{'taxonomy'});
 
 	print "Key parameters:
 reference      $opts{refdir}
-minLWR         $opts{minLWR}
-minCov         $opts{minCov}
-support        $opts{support} bootstrap replicates\n\n";
+taxonomy       $ref{taxonomy}
+minLWR         $opts{minLWR}\n";
+	print "minCov         $opts{minCov}\nsupport        $opts{support} bootstrap replicates\n" if ($RECLASSIFY == 0);
+	print "jplace         $opts{jplace}\n" if ($RECLASSIFY == 1);
+	print "placementData  ".((defined $opts{'placementData'}) ? $opts{'placementData'} : "not provided")."\n" if ($RECLASSIFY == 1);
+	print "\n";
 
 	my $datestring = localtime();
 	my $OUTDIR = $opts{'outdir'};
@@ -96,74 +121,104 @@ support        $opts{support} bootstrap replicates\n\n";
 	my $workdir = "$OUTDIR/$PREFIX.familyData";
 	system("mkdir -p $workdir") if (! -d $workdir);
 
-	#######################
-	#### CHECK QUERIES ####
-	#######################
-
-	# give each query a temporary ID so that newick- and json-unsafe characters, or
-	# IDs that are also reference tips, cannot break epa-ng or gappa
-	$datestring = localtime();
-	print "[$datestring] reading query sequences..\n";
-	my ($queries, $queryOrder, $tmp2query) = Load_queries($opts{'query'}, $ref{'afa'});
-	print "[$datestring] found ".scalar(@{$queryOrder})." query sequences\n";
-	usage("\n[$datestring] error: no sequences found in $opts{query}\n") if (scalar(@{$queryOrder}) == 0);
-
-	my $queryFaa = "$workdir/$PREFIX.query.faa";
-	my $queryAfa = "$workdir/$PREFIX.query.afa";
-	if (! -f $queryAfa || -z $queryAfa || $opts{'force'} == 1) {
-		my ($faOUT) = Open_FH($queryFaa);
-		foreach my $tmpID (@{$queryOrder}) {
-			print $faOUT ">$tmpID\n$queries->{$tmpID}\n";
-		}
-		close($faOUT);
-
-		###############################
-		#### ALIGN TO THE REFERENCE ####
-		###############################
-
-		$datestring = localtime();
-		print "[$datestring] adding queries to the reference alignment with mafft..\n";
-		# --keeplength leaves the reference alignment columns unchanged, so that queries come out
-		# in the coordinates epa-ng expects
-		my ($failCheck) = system("mafft --quiet --thread $opts{threads} --add $queryFaa --keeplength $ref{afa} > $workdir/$PREFIX.mafft.afa");
-		$datestring = localtime();
-		if ($failCheck != 0) { die "\n\n[$datestring] error: could not execute mafft on commandline, exiting..\n$!\n";}
-		my ($combined) = Fasta_hash_nospace("$workdir/$PREFIX.mafft.afa");
-		my ($afaOUT) = Open_FH($queryAfa);
-		foreach my $tmpID (@{$queryOrder}) {
-			die "\n\n[$datestring] error: mafft did not return an alignment for $tmp2query->{$tmpID}, exiting..\n" if (not exists $combined->{$tmpID});
-			print $afaOUT ">$tmpID\n".uc($combined->{$tmpID})."\n";
-		}
-		close($afaOUT);
-	} else {
-		$datestring = localtime();
-		print "[$datestring] $queryAfa exists, skipping alignment\n";
-	}
-
-	# measure how much of the reference alignment each query covers, and set aside fragments
-	my ($aligned) = Fasta_hash_nospace($queryAfa);
-	my ($refLength) = Alignment_length($ref{'afa'});
+	my $jplace = "$OUTDIR/$PREFIX.jplace";
+	my $placementData = "$OUTDIR/$PREFIX.placementData.tsv";
+	my ($queries, $queryOrder, $tmp2query, $aligned) = (undef, undef, undef, undef);
 	my (%coverage, @placeable);
-	foreach my $tmpID (@{$queryOrder}) {
+
+	if ($RECLASSIFY == 1) {
+
+		##################################
+		#### REUSE A PREVIOUS RUN ####
+		##################################
+
+		# the placements in a jplace are made against the reference tree and do not depend on
+		# the family labels, so re-calling families needs nothing but gappa and a taxonomy
+		$jplace = $opts{'jplace'};
+		$placementData = $opts{'placementData'};
 		$datestring = localtime();
-		die "\n\n[$datestring] error: no aligned sequence found for $tmp2query->{$tmpID}, exiting..\n" if (not exists $aligned->{$tmpID});
-		my $seq = $aligned->{$tmpID};
-		die "\n\n[$datestring] error: the aligned length of $tmp2query->{$tmpID} (".length($seq).") differs from the reference alignment ($refLength), exiting..\n" if (length($seq) != $refLength);
-		my $residues = ($seq =~ tr/A-Za-z//);
-		$coverage{$tmpID} = sprintf("%.3f", $residues / $refLength);
-		push @placeable, $tmpID if ($coverage{$tmpID} >= $opts{'minCov'});
+		print "[$datestring] reading placements from $jplace..\n";
+		my ($storedCoverage, $storedEdges);
+		($queryOrder, $tmp2query, $storedCoverage, $storedEdges) = Read_placement_data($jplace, $placementData);
+		%coverage = %{$storedCoverage};
+		$RECLASSIFY_EDGES = $storedEdges;
+		@placeable = @{$queryOrder};
+		# the bootstrap column reports the stored replicates, however many were run, so
+		# --support has no meaning here
+		my ($stored) = (sort { $b <=> $a } map { scalar(@{$_}) } values %{$storedEdges});
+		$opts{'support'} = (defined $stored) ? $stored : 0;
+		$datestring = localtime();
+		print "[$datestring] found ".scalar(@{$queryOrder})." placed queries".(($opts{'support'} > 0) ? " with $opts{support} stored bootstrap replicates" : "")."\n";
+
+	} else {
+
+		#######################
+		#### CHECK QUERIES ####
+		#######################
+
+		# give each query a temporary ID so that newick- and json-unsafe characters, or
+		# IDs that are also reference tips, cannot break epa-ng or gappa
+		$datestring = localtime();
+		print "[$datestring] reading query sequences..\n";
+		($queries, $queryOrder, $tmp2query) = Load_queries($opts{'query'}, $ref{'afa'});
+		print "[$datestring] found ".scalar(@{$queryOrder})." query sequences\n";
+		usage("\n[$datestring] error: no sequences found in $opts{query}\n") if (scalar(@{$queryOrder}) == 0);
+
+		my $queryFaa = "$workdir/$PREFIX.query.faa";
+		my $queryAfa = "$workdir/$PREFIX.query.afa";
+		if (! -f $queryAfa || -z $queryAfa || $opts{'force'} == 1) {
+			my ($faOUT) = Open_FH($queryFaa);
+			foreach my $tmpID (@{$queryOrder}) {
+				print $faOUT ">$tmpID\n$queries->{$tmpID}\n";
+			}
+			close($faOUT);
+
+			###############################
+			#### ALIGN TO THE REFERENCE ####
+			###############################
+
+			$datestring = localtime();
+			print "[$datestring] adding queries to the reference alignment with mafft..\n";
+			# --keeplength leaves the reference alignment columns unchanged, so that queries come out
+			# in the coordinates epa-ng expects
+			my ($failCheck) = system("mafft --quiet --thread $opts{threads} --add $queryFaa --keeplength $ref{afa} > $workdir/$PREFIX.mafft.afa");
+			$datestring = localtime();
+			if ($failCheck != 0) { die "\n\n[$datestring] error: could not execute mafft on commandline, exiting..\n$!\n";}
+			my ($combined) = Fasta_hash_nospace("$workdir/$PREFIX.mafft.afa");
+			my ($afaOUT) = Open_FH($queryAfa);
+			foreach my $tmpID (@{$queryOrder}) {
+				die "\n\n[$datestring] error: mafft did not return an alignment for $tmp2query->{$tmpID}, exiting..\n" if (not exists $combined->{$tmpID});
+				print $afaOUT ">$tmpID\n".uc($combined->{$tmpID})."\n";
+			}
+			close($afaOUT);
+		} else {
+			$datestring = localtime();
+			print "[$datestring] $queryAfa exists, skipping alignment\n";
+		}
+
+		# measure how much of the reference alignment each query covers, and set aside fragments
+		($aligned) = Fasta_hash_nospace($queryAfa);
+		my ($refLength) = Alignment_length($ref{'afa'});
+		foreach my $tmpID (@{$queryOrder}) {
+			$datestring = localtime();
+			die "\n\n[$datestring] error: no aligned sequence found for $tmp2query->{$tmpID}, exiting..\n" if (not exists $aligned->{$tmpID});
+			my $seq = $aligned->{$tmpID};
+			die "\n\n[$datestring] error: the aligned length of $tmp2query->{$tmpID} (".length($seq).") differs from the reference alignment ($refLength), exiting..\n" if (length($seq) != $refLength);
+			my $residues = ($seq =~ tr/A-Za-z//);
+			$coverage{$tmpID} = sprintf("%.3f", $residues / $refLength);
+			push @placeable, $tmpID if ($coverage{$tmpID} >= $opts{'minCov'});
+		}
+		$datestring = localtime();
+		print "[$datestring] ".scalar(@placeable)." of ".scalar(@{$queryOrder})." queries cover at least $opts{minCov} of the reference alignment and will be placed\n";
 	}
-	$datestring = localtime();
-	print "[$datestring] ".scalar(@placeable)." of ".scalar(@{$queryOrder})." queries cover at least $opts{minCov} of the reference alignment and will be placed\n";
 
 	################################
 	#### PLACE QUERIES WITH EPA ####
 	################################
 
-	my $jplace = "$OUTDIR/$PREFIX.jplace";
 	my %perQuery;
 	if (scalar(@placeable) > 0) {
-		if (! -f $jplace || -z $jplace || $opts{'force'} == 1) {
+		if ($RECLASSIFY == 0 && (! -f $jplace || -z $jplace || $opts{'force'} == 1)) {
 			my ($placeOUT) = Open_FH("$workdir/$PREFIX.place.afa");
 			foreach my $tmpID (@placeable) {
 				print $placeOUT ">$tmpID\n$aligned->{$tmpID}\n";
@@ -190,7 +245,7 @@ support        $opts{support} bootstrap replicates\n\n";
 		#####################################
 
 		my $perQueryFile = "$workdir/$PREFIX.per_query.tsv";
-		if (! -f $perQueryFile || -z $perQueryFile || $opts{'force'} == 1) {
+		if ($RECLASSIFY == 1 || ! -f $perQueryFile || -z $perQueryFile || $opts{'force'} == 1) {
 			$datestring = localtime();
 			print "[$datestring] assigning families to placements with gappa examine assign..\n";
 			my $outgroup = (-f $ref{'outgroup'} && ! -z $ref{'outgroup'}) ? "--root-outgroup $ref{outgroup}" : "";
@@ -250,11 +305,30 @@ support        $opts{support} bootstrap replicates\n\n";
 		($tip2family, $outgroupLabel) = Parse_taxonomy($ref{'taxonomy'}, $ref{'outgroup'});
 		$tree = Parse_jplace_tree($jplace, $tip2family, $noFamilyLabel, $outgroupLabel);
 		%cladeSupport = %{Clade_support($jplace, $tree)};
-		if ($opts{'support'} > 0) {
+		if ($RECLASSIFY == 1) {
+			# the replicates were already placed; only the edge-to-family mapping has changed
+			if (defined $RECLASSIFY_EDGES && scalar(keys %{$RECLASSIFY_EDGES}) > 0) {
+				%bootstrap = %{Replicate_counts($RECLASSIFY_EDGES, $tree)};
+				$datestring = localtime();
+				print "[$datestring] re-scored the stored bootstrap replicates under the new taxonomy\n";
+			}
+		} elsif ($opts{'support'} > 0) {
 			$datestring = localtime();
 			print "[$datestring] scoring assignments with $opts{support} bootstrap replicates..\n";
-			%bootstrap = %{Bootstrap_support(\%opts, \%ref, $aligned, \@placeable, $tmp2query, $tree, $workdir, $PREFIX)};
+			my ($counts, $edges) = Bootstrap_support(\%opts, \%ref, $aligned, \@placeable, $tmp2query, $tree, $workdir, $PREFIX);
+			%bootstrap = %{$counts};
+			$BOOTSTRAP_EDGES = $edges;
 		}
+	}
+
+	# everything a later --reclassify run needs that the jplace does not carry
+	if ($RECLASSIFY == 0 && scalar(@placeable) > 0) {
+		my ($dataOUT) = Open_FH($placementData, "#captainID\talignmentCoverage\tbootstrapEdges\n");
+		foreach my $tmpID (@placeable) {
+			my $edges = (defined $BOOTSTRAP_EDGES && exists $BOOTSTRAP_EDGES->{$tmpID}) ? join(",", @{$BOOTSTRAP_EDGES->{$tmpID}}) : ".";
+			print $dataOUT "$tmp2query->{$tmpID}\t$coverage{$tmpID}\t$edges\n";
+		}
+		close($dataOUT);
 	}
 
 	#######################
@@ -272,7 +346,7 @@ support        $opts{support} bootstrap replicates\n\n";
 		my ($familyID, $status, $bestID, $famLWR, $secondID, $secondLWR, $noFamLWR, $outgroupLWR) = ('unassigned', 'fragment', '.', '.', '.', '.', '.', '.');
 		if (exists $perQuery{$queryID}) {
 			($familyID, $status, $bestID, $famLWR, $secondID, $secondLWR, $noFamLWR, $outgroupLWR) = Call_family($perQuery{$queryID}, $noFamilyLabel, $outgroupLabel, $opts{'minLWR'});
-		} elsif ($coverage{$tmpID} >= $opts{'minCov'}) {
+		} elsif ($coverage{$tmpID} ne '.' && $coverage{$tmpID} >= $opts{'minCov'}) {
 			$status = 'failed';
 		}
 		$statusCount{$status}++;
@@ -590,7 +664,7 @@ sub Bootstrap_support {
 	system("mkdir -p $bootDir");
 	my ($refSeqs, $refOrder) = Read_fasta_ordered($ref->{'afa'});
 	my $length = length($refSeqs->{$refOrder->[0]});
-	my %counts;
+	my (%counts, %edges);
 	my $model = Read_model($ref->{'model'});
 
 	foreach my $replicate (1 .. $opts->{'support'}) {
@@ -614,6 +688,9 @@ sub Bootstrap_support {
 		foreach my $tmpID (@{$placeable}) {
 			next if (not exists $placements->{$tmpID});
 			my $edge = $placements->{$tmpID}{'edge'};
+			# keep the edge itself, so that a later --reclassify run can re-score these
+			# replicates under a new taxonomy without placing anything again
+			push @{$edges{$tmpID}}, $edge;
 			next if (not exists $tree->{'edge2node'}{$edge});
 			my ($family) = Node_family($tree->{'edge2node'}{$edge});
 			$counts{$tmpID}{$family}++;
@@ -623,7 +700,64 @@ sub Bootstrap_support {
 			print "[$datestring] bootstrap replicate $replicate of $opts->{support}\n";
 		}
 	}
+	return(\%counts, \%edges);
+}
+
+sub Replicate_counts {
+	my ($edges, $tree) = @_;
+	# turn stored bootstrap edge numbers back into per-family counts under the current taxonomy
+	my %counts;
+	foreach my $queryID (keys %{$edges}) {
+		foreach my $edge (@{$edges->{$queryID}}) {
+			next if (not exists $tree->{'edge2node'}{$edge});
+			my ($family) = Node_family($tree->{'edge2node'}{$edge});
+			$counts{$queryID}{$family}++;
+		}
+	}
 	return(\%counts);
+}
+
+sub Read_placement_data {
+	my ($jplaceFile, $dataFile) = @_;
+	# the query names come from the jplace, so a reclassify run works even without --placementData
+	my $datestring = localtime();
+	open(my $IN, '<', $jplaceFile) or usage("\nError: can't open $jplaceFile for reading\n");
+	my $json = join("", <$IN>);
+	close($IN);
+	my (@order, %seen, %identity);
+	while ($json =~ m/"n(?:m)?"\s*:\s*\[([^\]]*)\]/gs) {
+		my ($queryID) = ($1 =~ m/"((?:[^"\\]|\\.)*)"/);
+		next if (!defined $queryID);
+		$queryID =~ s/\\(.)/$1/g;
+		next if (exists $seen{$queryID});
+		$seen{$queryID} = 1;
+		push @order, $queryID;
+		$identity{$queryID} = $queryID;
+	}
+	die "\n\n[$datestring] error: no placements found in $jplaceFile, exiting..\n" if (scalar(@order) == 0);
+
+	my (%coverage, %edges, @dataOrder);
+	if (defined $dataFile && -f $dataFile && ! -z $dataFile) {
+		open(my $DATA, '<', $dataFile) or usage("\nError: can't open $dataFile for reading\n");
+		while (my $line = <$DATA>) {
+			chomp $line;
+			next if ($line =~ m/^#/ || $line !~ m/\S/);
+			my ($queryID, $cov, $edgeList) = split/\t/, $line;
+			next if (!defined $queryID || !exists $seen{$queryID});
+			push @dataOrder, $queryID;
+			$coverage{$queryID} = $cov if (defined $cov && $cov ne '.');
+			next if (!defined $edgeList || $edgeList eq '.');
+			@{$edges{$queryID}} = split/,/, $edgeList;
+		}
+		close($DATA);
+		# report rows in the same order the original run did
+		@order = @dataOrder if (scalar(@dataOrder) == scalar(@order));
+	} else {
+		my $reason = (defined $dataFile) ? "$dataFile is empty" : "no file was provided to --placementData";
+		print "[$datestring] warning: $reason, so alignment coverage and bootstrap support will not be reported\n";
+	}
+	$coverage{$_} = '.' foreach (grep { !exists $coverage{$_} } @order);
+	return(\@order, \%identity, \%coverage, \%edges);
 }
 
 sub Read_fasta_ordered {
@@ -765,7 +899,7 @@ sub Load_queries {
 }
 
 sub Ref_files {
-	my ($refdir) = @_;
+	my ($refdir, $taxonomy) = @_;
 	my $datestring = localtime();
 	my %ref = (
 		'afa'      => "$refdir/captainRefs.afa",
@@ -774,6 +908,7 @@ sub Ref_files {
 		'taxonomy' => "$refdir/captainRefs.taxonomy.tsv",
 		'outgroup' => "$refdir/captainRefs.outgroup.txt",
 	);
+	$ref{'taxonomy'} = $taxonomy if (defined $taxonomy);
 	foreach my $type ('afa', 'newick', 'model', 'taxonomy') {
 		usage("\n[$datestring] error: the reference file $ref{$type} does not exist (build it with aux/buildFamilyRefs.pl)\n") if (! -f $ref{$type});
 	}
@@ -784,8 +919,18 @@ sub Opts_check {
 	my ($opts) = @_;
 	usage() if (exists $opts->{'h'});
 	usage("\nError: no arguments provided\n") if (scalar keys %{$opts} == 0);
-	usage("\nError: please provide a file to --query\n") if (not defined $opts->{'query'});
-	usage("\nError: the file provided to --query does not exist\n") if (! -f $opts->{'query'});
+	if (exists $opts->{'reclassify'}) {
+		usage("\nError: --reclassify requires a file provided to --jplace\n") if (not defined $opts->{'jplace'});
+		usage("\nError: the file provided to --jplace does not exist\n") if (! -f $opts->{'jplace'});
+		usage("\nError: the file provided to --placementData does not exist\n") if (defined $opts->{'placementData'} && ! -f $opts->{'placementData'});
+		usage("\nError: --reclassify and --query cannot be used together\n") if (defined $opts->{'query'});
+	} else {
+		usage("\nError: --jplace can only be used with --reclassify\n") if (defined $opts->{'jplace'});
+		usage("\nError: --placementData can only be used with --reclassify\n") if (defined $opts->{'placementData'});
+		usage("\nError: please provide a file to --query\n") if (not defined $opts->{'query'});
+		usage("\nError: the file provided to --query does not exist\n") if (! -f $opts->{'query'});
+	}
+	usage("\nError: the file provided to --taxonomy does not exist\n") if (defined $opts->{'taxonomy'} && ! -f $opts->{'taxonomy'});
 	usage("\nError: please provide a string to --prefix\n") if (not defined $opts->{'prefix'});
 	usage("\nError: please provide a directory to --outdir\n") if (not defined $opts->{'outdir'});
 	usage("\nError: the directory provided to --outdir does not exist\n") if (! -d $opts->{'outdir'});
