@@ -550,14 +550,15 @@ Required, with defaults:
 --hsp               INT    min length in bp of a local alignment for it to
                            count towards identity and coverage.
                            (default: 100)
---mincov            FLT    min coverage of both sequences in a pair for that
-                           pair to receive a nonzero score in the .sim file.
-                           every element is also compared with itself, so an
-                           element with no similarity to any other element is
-                           still grouped, as a cargotype of its own.
+--mincov            FLT    min coverage of the longer sequence in a pair for
+                           that pair to receive a nonzero score in the .sim
+                           file. every element is also compared with itself,
+                           so an element with no similarity to any other
+                           element is still grouped, as a cargotype of its own.
                            (default: 0.80)
 --nucmeropts        STR    options to pass to nucmer.
-                           (default: '--maxmatch')
+                           (default: '--maxmatch --minmatch 15 --mincluster 40
+                           --breaklen 500')
 -T, --threads       INT    number of threads.
                            (default: 1)
 
@@ -567,7 +568,7 @@ Optional:
 -h, --help                 print more details and exit.
 ```
 
-Cargotypes are groups of full length elements within a subfamily that share extensive and meaningful similarity across their entire cargo region: elements of the same cargotype share >= 80% nucleotide identity across local alignments totalling >= 80% reciprocal coverage of their cargo. Cargotypes replace the k-mer based element haplotypes of starfish v1 (```starfish sim --mode element```); the term haplotype now only describes near identical copies of the same element, and is not computed by starfish. This command does not assign cargotypes itself: it measures pairwise nucleotide identity and coverage between the cargo of elements in the same group, and writes those measurements for a grouping tool (e.g., ```starfish group```) to cluster.
+Cargotypes are groups of full length elements within a subfamily that share extensive and meaningful similarity across their entire cargo region: elements of the same cargotype share >= 80% nucleotide identity across local alignments totalling >= 80% coverage of the longer of their two cargos. Cargotypes replace the k-mer based element haplotypes of starfish v1 (```starfish sim --mode element```); the term haplotype now only describes near identical copies of the same element, and is not computed by starfish. This command does not assign cargotypes itself: it measures pairwise nucleotide identity and coverage between the cargo of elements in the same group, and writes those measurements for a grouping tool (e.g., ```starfish group```) to cluster.
 
 The cargo of an element is all DNA between the captain stop codon and the 3' terminus of the element, oriented 5' to 3' with respect to the captain so that elements on either strand are directly comparable. The 3' terminus is not trimmed. Only full length elements, i.e., elements with boundaries beyond their captain and at least ```--minlength``` bp long, are compared.
 
@@ -575,7 +576,7 @@ Elements are only ever compared with other elements of the same group, as given 
 
 **Nested elements.** Any element whose coordinates lie entirely within the cargo of another element is masked with Ns in that element's cargo, and masked bases are excluded from both its cargo length and its coverage. An element that carries a nested element is therefore compared on its own cargo only, and will be placed in the same cargotype as an otherwise identical element that lacks the nested element. Nested elements are compared separately, as elements in their own right. The IDs of the nested elements in each element's cargo and the number of masked bases are reported in the ```.elements.tsv``` file, so that elements of the same cargotype that differ by a nested insertion can still be told apart.
 
-All cargo sequences of a group are aligned against each other with ```nucmer``` (```--maxmatch``` by default, so that identical or repeated cargo is not missed), keeping local alignments of at least ```--pid``` identity and ```--hsp``` bp. Coverage is the fraction of each cargo's unmasked bases covered by the union of those alignments, so a stretch of cargo that matches more than one place in the other element counts once, and only once. Identity is taken per base: each covered base takes the identity of the best alignment covering it, and the mean is weighted across the covered bases of both elements. Alignments on both strands are considered, so an inverted stretch of cargo still counts. Pairwise measurements are written to a ```.pairs.tsv``` file, and similarity scores for ```starfish group``` to a ```.sim``` file, in which a pair only scores if both cargos are covered by at least ```--mincov```. Every element is also compared with itself, so an element with no similarity to any other element is still grouped, as a cargotype of its own.
+All cargo sequences of a group are aligned against each other with ```nucmer``` (by default ```--maxmatch --minmatch 15 --mincluster 40 --breaklen 500```, so that identical or repeated cargo is not missed and diverged stretches are still seeded), keeping local alignments of at least ```--pid``` identity and ```--hsp``` bp. Coverage is the fraction of each cargo's unmasked bases covered by the union of those alignments, so a stretch of cargo that matches more than one place in the other element counts once, and only once. Identity is taken per base: each covered base takes the identity of the best alignment covering it, and the mean is weighted across the covered bases of both elements. Alignments on both strands are considered, so an inverted stretch of cargo still counts. Pairwise measurements are written to a ```.pairs.tsv``` file, and similarity scores for ```starfish group``` to a ```.sim``` file, in which a pair only scores if the longer of the two cargos is covered by at least ```--mincov```, so that a short cargo contained within a long one does not link to it. Every element is also compared with itself, so an element with no similarity to any other element is still grouped, as a cargotype of its own.
 
 ## ```group```
 ```

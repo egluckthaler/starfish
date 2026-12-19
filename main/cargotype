@@ -39,14 +39,15 @@ Required, with defaults:
 --hsp               INT    min length in bp of a local alignment for it to
                            count towards identity and coverage.
                            (default: 100)
---mincov            FLT    min coverage of both sequences in a pair for that
-                           pair to receive a nonzero score in the .sim file.
-                           every element is also compared with itself, so an
-                           element with no similarity to any other element is
-                           still grouped, as a cargotype of its own.
+--mincov            FLT    min coverage of the longer sequence in a pair for
+                           that pair to receive a nonzero score in the .sim
+                           file. every element is also compared with itself,
+                           so an element with no similarity to any other
+                           element is still grouped, as a cargotype of its own.
                            (default: 0.80)
 --nucmeropts        STR    options to pass to nucmer.
-                           (default: '--maxmatch')
+                           (default: '--maxmatch --minmatch 15 --mincluster 40
+                           --breaklen 500')
 -T, --threads       INT    number of threads.
                            (default: 1)
 
@@ -102,12 +103,13 @@ output files:
                                  it failed, cargo length, masked bases and
                                  nested elements.
 <prefix>.cargotype.sim           3 column tsv: idA, idB, score, for grouping
-                                 with starfish group. score is ident if both
-                                 covA and covB are >= --mincov, otherwise 0.
+                                 with starfish group. score is ident if the
+                                 coverage of the longer of the two cargos is
+                                 >= --mincov, otherwise 0.
 
 cargotypes are groups of elements within a subfamily that share >= 80%
-nucleotide identity across local alignments totalling >= 80% reciprocal
-coverage of their cargo, e.g.:
+nucleotide identity across local alignments totalling >= 80% coverage of
+the longer of their two cargos, e.g.:
 starfish group -m mcl -s <prefix>.cargotype.sim -i ct -t 0.8 -o <outdir>
 
 /;
@@ -528,8 +530,9 @@ sub Print_sim_file {
 	my ($pairwise, $group2element, $MINCOV, $outfile) = @_;
 	my ($OUT) = Open_FH($outfile);
 
-	# a pair only scores if both cargos are covered, so that a short shared stretch
-	# at high identity cannot by itself place two elements in the same cargotype
+	# a pair only scores if the longer of the two cargos is covered, so that a short
+	# shared stretch at high identity cannot by itself place two elements in the same
+	# cargotype, and so that a short cargo contained within a long one does not link to it
 	foreach my $groupID (nsort keys %{$group2element}) {
 		my @elementIDs = nsort keys %{$group2element->{$groupID}};
 		foreach my $idA (@elementIDs) {
@@ -541,7 +544,10 @@ sub Print_sim_file {
 				my $score = 0;
 				if (defined $pairwise->{$idA}->{$idB}) {
 					my ($ident, $covA, $covB, $alnLen) = @{$pairwise->{$idA}->{$idB}};
-					$score = $ident if (($covA >= $MINCOV) && ($covB >= $MINCOV));
+					my $lenA = Unmasked_length($group2element->{$groupID}->{$idA});
+					my $lenB = Unmasked_length($group2element->{$groupID}->{$idB});
+					my $covLonger = ($lenA >= $lenB) ? $covA : $covB;
+					$score = $ident if ($covLonger >= $MINCOV);
 				}
 				print $OUT "$idA\t$idB\t".sprintf("%.4f", $score)."\n";
 			}
@@ -582,7 +588,7 @@ sub Opts_check {
 	} elsif (($opts->{'mincov'} < 0) || ($opts->{'mincov'} > 1)) {
 		usage("\nError: --mincov must be between 0 and 1\n");
 	}
-	$opts->{'nucmeropts'} = '--maxmatch' if (not defined $opts->{'nucmeropts'});
+	$opts->{'nucmeropts'} = '--maxmatch --minmatch 15 --mincluster 40 --breaklen 500' if (not defined $opts->{'nucmeropts'});
 	$opts->{'threads'} = 1 if (not defined $opts->{'threads'});
 	if (not defined $opts->{'tempdir'}) {
 		$opts->{'tempdir'} = $opts->{'outdir'};
