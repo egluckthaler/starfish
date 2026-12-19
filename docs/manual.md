@@ -27,7 +27,7 @@ TIP: If you set up ```starfish```'s command auto-completion, you can use the tab
 
 ## *Starship* classification framework
 
-*Starships* are currently classified into phylogenetic families that are named after the first element in that family to be described [Gluck-Thaler and Vogan 2024](https://academic.oup.com/nar/article/52/10/5496/7660083). Membership to a family is determined by placing a captain on the reference captain phylogeny (see ```starfish family```). Family IDs in the reference set end in "Family" (e.g., ```CephalusFamily```, or ```UndescribedFamily12``` for families without a described type element), so that they read unambiguously at the start of combined IDs such as ```CephalusFamily-sf0001```. The labels ```unassigned``` and ```no_family``` are statuses, not families, and carry no suffix. Each family is further subdivided into "subfamilies": monophyletic lineages of elements within a family that maintain approximately 80% nucleotide identity across 100% of the length of their mobilisation component, i.e., the captain and its termini (see ```starfish subfamily```). Subfamilies replace the element "naves" ("navis", singular) used in starfish v1, which were based on orthology relationships between captain YRs. Elements from the same subfamily typically have the same target site, although may carry different cargo. It is therefore useful to further group *Starships* based on pairwise similarities between their cargo sequences (see ```starfish sim``` and ```starfish group```). This lets you distinguish between elements piloted by closely related captains but that carry different cargo.
+*Starships* are currently classified into phylogenetic families that are named after the first element in that family to be described [Gluck-Thaler and Vogan 2024](https://academic.oup.com/nar/article/52/10/5496/7660083). Membership to a family is determined by placing a captain on the reference captain phylogeny (see ```starfish family```). Family IDs in the reference set end in "Family" (e.g., ```CephalusFamily```, or ```UndescribedFamily12``` for families without a described type element), so that they read unambiguously at the start of combined IDs such as ```CephalusFamily-sf0001```. The labels ```unassigned``` and ```no_family``` are statuses, not families, and carry no suffix. Each family is further subdivided into "subfamilies": lineages of elements within a family that maintain approximately 80% nucleotide identity across 100% of the length of their mobilisation component, i.e., the captain and its termini (see ```starfish subfamily```). Subfamilies replace the element "naves" ("navis", singular) used in starfish v1, which were based on orthology relationships between captain YRs. Elements from the same subfamily typically have the same target site, although may carry different cargo. It is therefore useful to further group *Starships* based on pairwise similarities between their cargo sequences (see ```starfish sim``` and ```starfish group```). This lets you distinguish between elements piloted by closely related captains but that carry different cargo.
 
 | Superfamily | Family | Subfamily |
 |:---|:---|:---|
@@ -494,12 +494,16 @@ Required, with defaults:
                            (default: 1000; ignored if --region spacer)
 --minlength         INT    min length in bp of a 'spacer' region to compare.
                            (default: 100)
---mincov            FLT    min coverage of both sequences in a pair for that
-                           pair to receive a nonzero score in the .sim file.
-                           every element is also compared with itself, so an
-                           element with no similarity to any other element is
-                           still grouped, as a subfamily of its own.
-                           (default: 0.95)
+--minid             FLT    min identity of an individual alignment for it to
+                           count towards the coverage of a pair. alignments
+                           below this identity are ignored entirely.
+                           (default: 0.8)
+--mincov            FLT    min coverage of the longer sequence of a pair for
+                           that pair to receive a nonzero score in the .sim
+                           file. every element is also compared with itself,
+                           so an element with no similarity to any other
+                           element is still grouped, as a subfamily of its own.
+                           (default: 0.8)
 -T, --threads       INT    number of threads.
                            (default: 1)
 
@@ -509,7 +513,7 @@ Optional:
 -h, --help                 print more details and exit.
 ```
 
-Subfamilies are monophyletic lineages of elements within a family that maintain approximately 80% nucleotide identity across 100% of the length of their mobilisation component (the captain and its termini). This command does not assign subfamilies itself: it measures pairwise nucleotide identity and coverage between elements of the same family, and writes those measurements for a grouping tool (e.g., ```starfish group```) to cluster.
+Subfamilies are lineages of elements within a family that maintain approximately 80% nucleotide identity across 100% of the length of their mobilisation component (the captain and its termini). This command does not assign subfamilies itself: it measures pairwise nucleotide identity and coverage between elements of the same family, and writes those measurements for a grouping tool (e.g., ```starfish group```) to cluster. Subfamilies delimited this way are groups that satisfy the 80:80 criterion; they are not constrained to be monophyletic on the captain phylogeny, and should not be described as such.
 
 The ```--region``` options are three homologous stretches of the mobilisation component, any of which may be used to delimit subfamilies:
 
@@ -521,7 +525,7 @@ All regions are oriented 5' to 3' with respect to the captain, so elements on ei
 
 Elements are only ever compared with other elements of the same family. All elements with a captain are reported in the ```.elements.tsv``` file, including those that were not compared, so that no element is silently dropped: elements with no entry in ```--family``` are labeled 'unassigned'; elements whose region could not be retrieved are labeled 'failed', with the reason.
 
-Alignments are calculated with ```blastn```. For each pair, the highest scoring set of non-overlapping alignments on a single strand is retained, and identity and coverage are calculated across that set. Pairwise measurements are written to a ```.pairs.tsv``` file, and similarity scores for ```starfish group``` to a ```.sim``` file, in which a pair only scores if both sequences are covered by at least ```--mincov```. Every element is also compared with itself, so an element with no similarity to any other element is still grouped, as a subfamily of its own.
+Alignments are calculated with ```blastn```. Any individual alignment below ```--minid``` is discarded, so that divergent stretches cannot be stitched together into an apparently well covered pair. For each pair, the highest scoring set of non-overlapping alignments on a single strand is retained from those that remain, and identity and coverage are calculated across that set. Pairwise measurements are written to a ```.pairs.tsv``` file, which reports the coverage of both sequences, and similarity scores for ```starfish group``` to a ```.sim``` file, in which a pair only scores if the longer of the two sequences is covered by at least ```--mincov```. The default ```--minid 0.8``` with ```--mincov 0.8``` is the 80:80 criterion. Every element is also compared with itself, so an element with no similarity to any other element is still grouped, as a subfamily of its own.
 
 ## ```group```
 ```
