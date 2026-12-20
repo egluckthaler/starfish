@@ -364,7 +364,7 @@ the gggenomes script printed out by default should accommodate the length of mos
 #### Summary of key output files
 
 * \*.mat files contain matrix-formatted data useful for visualizing alongside phylogenetic trees (e.g., using ```$STARFISHDIR/aux/mat2tree.py```). To aid with heatmap-based visualizations, the *.genome.mat file uses '-1' to represent the presence of an empty side, '2' to represent the presence of an element, '1' to represent the presence of a fragmented element, and '0' to represent missing data. 
-* \*.sim files contain pairwise jaccard similarities between different regions and region genotypes within regions that among other things, will be useful for logically arranging region genotypes within synteny plots. 
+* the \*.sim file contains pairwise jaccard similarities between the region genotypes within each region that among other things, will be useful for logically arranging region genotypes within synteny plots. 
 * the \*.dereplicated.txt file contains metadata about the elements present in each region, including the 'reference' element which is defined as the longest element whose predicted insertion site is found within the region. 
 * the \*.regions.txt file contains metadata about  the element, empty, and fragmented region genotypes found in each region. 
 

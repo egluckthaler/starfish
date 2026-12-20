@@ -436,14 +436,11 @@ main: {
 		# I dont think we need to print out a BED formatted file of regions data, but here would be the place to do it
 		# contigID, begin, end, regionID, element/frag/empty tag, ., elementID=xxx;elementFam=xxx
 
-		# calculate pairwise Jaccard similarity between all insert, empty and fragmented haplotypes
-		# get a sense for how different regions are related to one another by calculating the mean jaccard distance between each region
-		# structured: {$region1}{$region2} = medianSim
+		# calculate pairwise Jaccard similarity between all insert, empty and fragmented haplotypes within each region
 		$datestring = localtime();
-		print "[$datestring] calculating median Jaccard similarity between all region genotypes and all regions..\n";
+		print "[$datestring] calculating Jaccard similarity between all region genotypes within each region..\n";
 		my $haploJaccardOutfile = "$opts{'outdir'}/$PREFIX.fog$opts{'flanking'}.d$opts{'distance'}.m$opts{'mismatching'}.region_genotype_jaccard.sim";
-		my $regionJaccardOutfile = "$opts{'outdir'}/$PREFIX.fog$opts{'flanking'}.d$opts{'distance'}.m$opts{'mismatching'}.region_jaccard.sim";
-		Print_median_Jaccard_sim($haplotype2OGs, $haploJaccardOutfile, $regionJaccardOutfile);
+		Print_Jaccard_sim($haplotype2OGs, $haploJaccardOutfile);
 
 		$datestring = localtime();					
 		#print "[$datestring] benchmarking: $failedFlankCount\t".scalar(keys %{$element2og})."\t".scalar(keys %{$region2element})."\t$emptyHaplotypeCount\t$emptyHaploRegionCount\t$fragHaplotypeCount\t$fragHaploRegionCount\t$validatedSiteCount\t".scalar(keys %{$dereplicatedValidatedCount})."\t$singletonEmptyCount\t$multiEmptyCount\t$singletonCount\t$multiCount\n";
@@ -591,55 +588,30 @@ sub Homologous_region_sanity_check {
 	}
 }
 
-sub Print_median_Jaccard_sim {
-	my ($haplotype2OGs, $haploJaccardOutfile, $regionJaccardOutfile) = @_;
+sub Print_Jaccard_sim {
+	my ($haplotype2OGs, $haploJaccardOutfile) = @_;
 	my $haplotypeOUT = Open_FH($haploJaccardOutfile);
 	print $haplotypeOUT "#queryRegion\ttargetRegion\tqueryRegionGenotype\ttargetRegionGenotype\tjaccardSim\n";
-	my $regionOUT = Open_FH($regionJaccardOutfile);
-	print $regionOUT "#queryRegion\ttargetRegion\tmedianJaccardSim\n";
 
+	# region genotypes are only ever compared to the other genotypes within their own region
 	my %observedPairs;
-	foreach my $regionP (nsort keys %{$haplotype2OGs}) {
-		foreach my $regionQ (nsort keys %{$haplotype2OGs}) { # we ultimately do want self-comparisons so we know how each haplotype within each region relates to each other
-			next if ($regionP ne $regionQ); # skip non-self comparisons temporarily while conducting benchmarking tests
-			next if (exists $observedPairs{"$regionP|$regionQ"}); #skip observed pairwise interactions
-			$observedPairs{"$regionP|$regionQ"} = 1; #mark pair as observed
-			$observedPairs{"$regionQ|$regionP"} = 1; #mark pair as observed
-			my @sims;
-			
-			# do all pairwise comparisons between all haplotypes in regionP and regionQ
-			foreach my $haplotypeP (nsort keys %{$haplotype2OGs->{$regionP}}) {
-				foreach my $haplotypeQ (nsort keys %{$haplotype2OGs->{$regionQ}}) {
-					next if (exists $observedPairs{"$regionP|$regionQ|$haplotypeP|$haplotypeQ"}); #skip observed pairwise interactions
-					$observedPairs{"$regionP|$regionQ|$haplotypeP|$haplotypeQ"} = 1; #mark pair in this region as observed
-					$observedPairs{"$regionQ|$regionP|$haplotypeQ|$haplotypeP"} = 1; #mark pair in this region as observed
+	foreach my $regionID (nsort keys %{$haplotype2OGs}) {
+		foreach my $haplotypeP (nsort keys %{$haplotype2OGs->{$regionID}}) {
+			foreach my $haplotypeQ (nsort keys %{$haplotype2OGs->{$regionID}}) {
+				next if (exists $observedPairs{"$regionID|$haplotypeP|$haplotypeQ"}); #skip observed pairwise interactions
+				$observedPairs{"$regionID|$haplotypeP|$haplotypeQ"} = 1; #mark pair in this region as observed
+				$observedPairs{"$regionID|$haplotypeQ|$haplotypeP"} = 1; #mark pair in this region as observed
 
-					#calculate Jaccard similarity based on distinct OGs, duplicates are ignored
-					my $distinctP = $haplotype2OGs->{$regionP}->{$haplotypeP};
-					my $distinctQ = $haplotype2OGs->{$regionQ}->{$haplotypeQ};
-		
-					my ($J_SIM) = Calculate_Jaccard_similarity($distinctP, $distinctQ);
-					push @sims, $J_SIM;
-					print $haplotypeOUT "$regionP\t$regionQ\t$haplotypeP\t$haplotypeQ\t$J_SIM\n";
-				}
+				#calculate Jaccard similarity based on distinct OGs, duplicates are ignored
+				my $distinctP = $haplotype2OGs->{$regionID}->{$haplotypeP};
+				my $distinctQ = $haplotype2OGs->{$regionID}->{$haplotypeQ};
+	
+				my ($J_SIM) = Calculate_Jaccard_similarity($distinctP, $distinctQ);
+				print $haplotypeOUT "$regionID\t$regionID\t$haplotypeP\t$haplotypeQ\t$J_SIM\n";
 			}
-			
-			# calculate median sim
-			my $median;
-			my $mid = int @sims/2;
-			my @sorted_sims = nsort @sims;
-			if (@sims % 2) {
-				$median = $sorted_sims[ $mid ];
-			} else {
-				$median = ($sorted_sims[$mid-1] + $sorted_sims[$mid])/2;
-			} 
-			
-			# print
-			print $regionOUT "$regionP\t$regionQ\t$median\n";
 		}
 	}
 }
-
 sub Calculate_Jaccard_similarity {
 	my ($distinctP, $distinctQ) = @_;
 	my $Npq = 0; #distinct annotations in common
