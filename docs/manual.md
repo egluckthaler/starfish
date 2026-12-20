@@ -420,6 +420,9 @@ Optional:
                            (repeats will be ignored when comparing flanks)
 --maxfrag                  consider any empty region genotype with at least 
                            1 element-associated OG as fragmented.
+--reverse                  parse flanking OGs starting from the ends of the up
+                           and downstream regions instead of from the element
+                           boundaries.
 --restrict                 do not use element-associated OGs for determining
                            region homology.
 -h, --help                 print more details and exit.
