@@ -228,8 +228,8 @@ element_finder(){
     # columns 2 and 3 of the .element_qc.tsv file), to restrict cargotype comparisons to elements of the
     # same subfamily
     awk -F'\t' '{ members[$2] = members[$2] "\t" $1 } END { for (f in members) print f members[f] }' elementFinder/macpha6_elements.family.txt > elementFinder/macpha6.element.family.mcl
-    "$STARFISHDIR/aux/mergeGroupfiles.pl" -t elementFinder/macpha6.element.family.mcl -q elementFinder/macpha6.subfamily.downstream.S0.75.mcl > elementFinder/macpha6.element.famSubfam.mcl
-    grep -v '^#' elementFinder/macpha6.subfamily.downstream.S0.75.element_qc.tsv | awk -F'\t' '{ print $1"\t"$2"-"$3 }' > elementFinder/macpha6_elements.subfamily.txt
+    "$STARFISHDIR/aux/mergeGroupfiles.pl" -t elementFinder/macpha6.element.family.mcl -q elementFinder/macpha6.subfamily.downstream.S0.5.mcl > elementFinder/macpha6.element.famSubfam.mcl
+    grep -v '^#' elementFinder/macpha6.subfamily.downstream.S0.5.element_qc.tsv | awk -F'\t' '{ print $1"\t"$2"-"$3 }' > elementFinder/macpha6_elements.subfamily.txt
 
     # measure pairwise identity and coverage across the cargo of elements within each subfamily.
     # nested elements are masked in the cargo of the element that contains them
@@ -240,7 +240,7 @@ element_finder(){
     sf group_cargotype group -s elementFinder/macpha6.cargotype.pairs.tsv -i ct -o elementFinder/
 
     # cargotype numbering restarts within each subfamily, so merge into a single ID, e.g. CephalusFamily-sf0001-ct0001
-    "$STARFISHDIR/aux/mergeGroupfiles.pl" -t elementFinder/macpha6.element.famSubfam.mcl -q elementFinder/macpha6.cargotype.S0.75.mcl > elementFinder/macpha6.element.famSubfamCargotype.mcl
+    "$STARFISHDIR/aux/mergeGroupfiles.pl" -t elementFinder/macpha6.element.famSubfam.mcl -q elementFinder/macpha6.cargotype.S0.5.mcl > elementFinder/macpha6.element.famSubfamCargotype.mcl
     awk '{ for (i = 2; i <= NF; i++) print $i"\t"$1 }' elementFinder/macpha6.element.famSubfamCargotype.mcl > elementFinder/macpha6.element.famSubfamCargotype.txt
 
     # add family and family-subfamily-cargotype to the element metadata
@@ -459,8 +459,8 @@ check_output(){
         elementFinder/macpha6.elements.named.stats \
         elementFinder/macpha6.elements.ann.feat \
         elementFinder/macpha6.cargotype.pairs.tsv \
-        elementFinder/macpha6.cargotype.S0.75.mcl \
-        elementFinder/macpha6.cargotype.S0.75.element_qc.tsv \
+        elementFinder/macpha6.cargotype.S0.5.mcl \
+        elementFinder/macpha6.cargotype.S0.5.element_qc.tsv \
         elementFinder/macpha6.element.famSubfamCargotype.mcl \
         regionFinder/macpha6.fog3.d600000.m1.dereplicated.txt \
         regionFinder/macpha6.fog3.d600000.m1.regions.txt \
