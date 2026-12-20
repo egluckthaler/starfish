@@ -193,7 +193,7 @@ awk '{
 }' macpha6.elements.bed > macpha6.elements.color.bed
 ```
 
-once elements have been predicted, we can begin assigning them to families, subfamilies and haplotypes. *Starships* are currently classified into phylogenetic families that are named after the first element in that family to be described [Gluck-Thaler and Vogan 2024](https://academic.oup.com/nar/article/52/10/5496/7660083). Membership to a family is determined by placing a captain on the reference captain phylogeny with ```starfish family```. Each family is further subdivided into "subfamilies": lineages of elements within a family that maintain approximately 80% nucleotide identity across 100% of the length of their mobilisation component, i.e., the captain and its termini. Subfamilies replace the element "naves" used in starfish v1. Elements from the same subfamily typically have the same target site, although may carry different cargo. It is therefore useful to further group *Starships* into 'haplotypes' based on pairwise k-mer or sequence-based similarities between their cargo sequences (see ```starfish sim``` and ```starfish group```). Here, we use a combination of subfamilies and cargo haplotypes to group elements by "subfamily-haplotype" combinations that represent distinct types of *Starships*.
+once elements have been predicted, we can begin assigning them to families, subfamilies and cargotypes. *Starships* are currently classified into phylogenetic families that are named after the first element in that family to be described [Gluck-Thaler and Vogan 2024](https://academic.oup.com/nar/article/52/10/5496/7660083). Membership to a family is determined by placing a captain on the reference captain phylogeny with ```starfish family```. Each family is further subdivided into "subfamilies": lineages of elements within a family that maintain approximately 80% nucleotide identity across 100% of the length of their mobilisation component, i.e., the captain and its termini. Subfamilies replace the element "naves" used in starfish v1. Elements from the same subfamily typically have the same target site, although may carry different cargo. It is therefore useful to further group *Starships* into cargotypes based on pairwise sequence similarity between their cargo (see ```starfish cargotype``` and ```starfish group```). Here, we use a combination of families, subfamilies and cargotypes to group elements by "family-subfamily-cargotype" combinations that represent distinct types of *Starships*.
 
 first, assign all *Starships* to a family by placing their captains on the reference captain phylogeny:
 ```
@@ -218,14 +218,16 @@ now measure how similar the mobilisation component of each element is to that of
 starfish subfamily -T 2 -b elementFinder/macpha6.elements.bed -a ome2assembly.txt -f elementFinder/macpha6_elements.family.txt -r downstream -x macpha6 -o elementFinder/
 ```
 
-every element with a captain is accounted for in ```elementFinder/macpha6.subfamily.downstream.elements.tsv```, including any element whose region could not be retrieved. now group elements into subfamilies, where a pair of elements is only linked if at least 80% of the longer of their two mobilisation components is covered by alignments of at least 80% nucleotide identity (controlled by ```--mincov``` and ```--minid``` in the previous step). ```starfish subfamily``` also compares every element with itself, so an element with no similarity to any other element still receives a subfamily of its own:
+every element with a captain is accounted for in ```elementFinder/macpha6.subfamily.downstream.elements.tsv```, including any element whose region could not be retrieved. now group elements into subfamilies within each family, where a pair of elements is linked if at least 80% of the longer of their two mobilisation components is covered by alignments of at least 80% nucleotide identity (```--cov``` and ```--pid```). Elements are grouped by average linkage, so two subfamilies are only merged if at least 75% of the pairs between them are linked (```--support```). ```starfish subfamily``` also compares every element with itself, so an element with no similarity to any other element still receives a subfamily of its own:
 ```
-starfish group -m mcl -s elementFinder/macpha6.subfamily.downstream.sim -i sf -o elementFinder/ -t 0.8
+starfish group -s elementFinder/macpha6.subfamily.downstream.pairs.tsv -i sf -o elementFinder/
 ```
 
-list the subfamily of each element, so that only elements of the same subfamily have their cargo compared:
+subfamily numbering restarts within each family, so merge family and subfamily into a single ID (e.g., ```CephalusFamily-sf0001```), and list the subfamily of each element so that only elements of the same subfamily have their cargo compared. ```elementFinder/macpha6.subfamily.downstream.S0.75.element_qc.tsv``` lists the familyID and subfamily of each grouped element, along with flags for any element that is only weakly linked to its subfamily:
 ```
-awk '{ for (i = 2; i <= NF; i++) print $i"\t"$1 }' elementFinder/macpha6.subfamily.downstream.I1.5.mcl > elementFinder/macpha6_elements.subfamily.txt
+awk -F'\t' '{ members[$2] = members[$2] "\t" $1 } END { for (f in members) print f members[f] }' elementFinder/macpha6_elements.family.txt > elementFinder/macpha6.element.family.mcl
+$STARFISHDIR/aux/mergeGroupfiles.pl -t elementFinder/macpha6.element.family.mcl -q elementFinder/macpha6.subfamily.downstream.S0.75.mcl > elementFinder/macpha6.element.famSubfam.mcl
+grep -v '^#' elementFinder/macpha6.subfamily.downstream.S0.75.element_qc.tsv | awk -F'\t' '{ print $1"\t"$2"-"$3 }' > elementFinder/macpha6_elements.subfamily.txt
 ```
 
 now measure how similar the cargo of each element is to that of every other element in the same subfamily. The cargo is all sequence between the captain stop codon and the 3' terminus. Any element nested inside the cargo of another element is masked in that element's cargo, so that an element carrying a nested insertion still groups with an otherwise identical element; nested elements are compared separately, as elements in their own right. Elements shorter than 15 kb are not compared (```--minlength```):
@@ -233,16 +235,14 @@ now measure how similar the cargo of each element is to that of every other elem
 starfish cargotype -T 2 -b elementFinder/macpha6.elements.bed -a ome2assembly.txt -g elementFinder/macpha6_elements.subfamily.txt -x macpha6 -o elementFinder/
 ```
 
-every element with a captain is accounted for in ```elementFinder/macpha6.cargotype.elements.tsv```, along with any elements nested inside its cargo and how many bases were masked. now group elements into cargotypes, where a pair of elements is only linked if they share at least 80% nucleotide identity across local alignments covering at least 80% of the longer of their two cargos (controlled by ```--pid``` and ```--mincov``` in the previous step):
+every element with a captain is accounted for in ```elementFinder/macpha6.cargotype.elements.tsv```, along with any elements nested inside its cargo and how many bases were masked. now group elements into cargotypes within each subfamily, where a pair of elements is linked if they share at least 80% nucleotide identity across local alignments covering at least 80% of the longer of their two cargos. Near identical copies of the same element (haplotypes, >= 98% identity across >= 98% of both cargos) are collapsed before grouping, and listed in ```elementFinder/macpha6.cargotype.S0.75.haplotypes.txt```:
 ```
-starfish group -m mcl -s elementFinder/macpha6.cargotype.sim -i ct -o elementFinder/ -t 0.8
+starfish group -s elementFinder/macpha6.cargotype.pairs.tsv -i ct -o elementFinder/
 ```
 
-merge family, subfamily and cargotype into a single family-subfamily-cargotype ID for each *Starship*:
+cargotype numbering restarts within each subfamily, so merge family, subfamily and cargotype into a single family-subfamily-cargotype ID for each *Starship*:
 ```
-awk -F'\t' '{ members[$2] = members[$2] "\t" $1 } END { for (f in members) print f members[f] }' elementFinder/macpha6_elements.family.txt > elementFinder/macpha6.element.family.mcl
-$STARFISHDIR/aux/mergeGroupfiles.pl -t elementFinder/macpha6.subfamily.downstream.I1.5.mcl -q elementFinder/macpha6.cargotype.I1.5.mcl > elementFinder/macpha6.element.subfamily-cargotype.mcl
-$STARFISHDIR/aux/mergeGroupfiles.pl -t elementFinder/macpha6.element.family.mcl -q elementFinder/macpha6.element.subfamily-cargotype.mcl > elementFinder/macpha6.element.famSubfamCargotype.mcl
+$STARFISHDIR/aux/mergeGroupfiles.pl -t elementFinder/macpha6.element.famSubfam.mcl -q elementFinder/macpha6.cargotype.S0.75.mcl > elementFinder/macpha6.element.famSubfamCargotype.mcl
 ```
 
 convert mcl to gene2og format to simplify downstream parsing:
@@ -346,7 +346,7 @@ grep -v '#' regionFinder/macpha6.fog3.d600000.m1.dereplicated.txt | cut -f2 | so
 which gives:
 ```
 2 CephalusFamily-sf0001-ct0001
-1 AnankeFamily-sf0002-ct0005
+1 AnankeFamily-sf0001-ct0001
 1 CephalusFamily-sf0001-ct0002
 1 CephalusFamily-sf0001-ct0003
 1 CephalusFamily-sf0001-ct0004

@@ -65,7 +65,7 @@ EXPECT_FAMILIES="AnankeFamily:1 CephalusFamily:6"        # familyID:count, sorte
 EXPECT_SUBFAMILY_ELEMENTS="compared:7"            # 'status:count' in the subfamily .elements.tsv, sorted by status
 EXPECT_CARGOTYPE_ELEMENTS="compared:7"            # 'status:count' in the cargotype .elements.tsv, sorted by status
 EXPECT_CARGOTYPE_REGIONS="2 CephalusFamily-sf0001-ct0001
-1 AnankeFamily-sf0002-ct0005
+1 AnankeFamily-sf0001-ct0001
 1 CephalusFamily-sf0001-ct0002
 1 CephalusFamily-sf0001-ct0003
 1 CephalusFamily-sf0001-ct0004"                   # 'count famSubfamCargotypeID' lines; empty = report only
@@ -219,25 +219,28 @@ element_finder(){
     # (the only option for captains with no element boundaries) and --region spacer are alternatives
     sf subfamily subfamily -T "$THREADS" -b elementFinder/macpha6.elements.bed -a ome2assembly.txt -f elementFinder/macpha6_elements.family.txt -r downstream -x macpha6 -o elementFinder/
 
-    # group elements into subfamilies: >= 80% identity across >= 95% of both sequences.
-    # elements with no similarity to any other element each become a subfamily of their own,
-    # because starfish subfamily compares every element with itself
-    sf group_subfamily group -m mcl -s elementFinder/macpha6.subfamily.downstream.sim -i sf -o elementFinder/ -t 0.8
+    # group elements into subfamilies within each family: >= 80% identity across >= 80% of the longer sequence,
+    # by average linkage. elements with no similarity to any other element each become a subfamily of their own
+    sf group_subfamily group -s elementFinder/macpha6.subfamily.downstream.pairs.tsv -i sf -o elementFinder/
 
-    # list the subfamily of each element, to restrict cargotype comparisons to elements of the same subfamily
-    awk '{ for (i = 2; i <= NF; i++) print $i"\t"$1 }' elementFinder/macpha6.subfamily.downstream.I1.5.mcl > elementFinder/macpha6_elements.subfamily.txt
+    # subfamily numbering restarts within each family, so merge family and subfamily into a single ID,
+    # e.g. CephalusFamily-sf0001, and list it for each grouped element (its familyID and subfamily are
+    # columns 2 and 3 of the .element_qc.tsv file), to restrict cargotype comparisons to elements of the
+    # same subfamily
+    awk -F'\t' '{ members[$2] = members[$2] "\t" $1 } END { for (f in members) print f members[f] }' elementFinder/macpha6_elements.family.txt > elementFinder/macpha6.element.family.mcl
+    "$STARFISHDIR/aux/mergeGroupfiles.pl" -t elementFinder/macpha6.element.family.mcl -q elementFinder/macpha6.subfamily.downstream.S0.75.mcl > elementFinder/macpha6.element.famSubfam.mcl
+    grep -v '^#' elementFinder/macpha6.subfamily.downstream.S0.75.element_qc.tsv | awk -F'\t' '{ print $1"\t"$2"-"$3 }' > elementFinder/macpha6_elements.subfamily.txt
 
     # measure pairwise identity and coverage across the cargo of elements within each subfamily.
     # nested elements are masked in the cargo of the element that contains them
     sf cargotype cargotype -T "$THREADS" -b elementFinder/macpha6.elements.bed -a ome2assembly.txt -g elementFinder/macpha6_elements.subfamily.txt -x macpha6 -o elementFinder/
 
-    # group elements into cargotypes: >= 80% identity across local alignments covering >= 80% of both cargos
-    sf group_cargotype group -m mcl -s elementFinder/macpha6.cargotype.sim -i ct -o elementFinder/ -t 0.8
+    # group elements into cargotypes within each subfamily: >= 80% identity across local alignments covering
+    # >= 80% of the longer cargo, by average linkage. near identical copies (haplotypes) are collapsed first
+    sf group_cargotype group -s elementFinder/macpha6.cargotype.pairs.tsv -i ct -o elementFinder/
 
-    # merge family, subfamily and cargotype into a single ID, e.g. CephalusFamily-sf0001-ct0001
-    awk -F'\t' '{ members[$2] = members[$2] "\t" $1 } END { for (f in members) print f members[f] }' elementFinder/macpha6_elements.family.txt > elementFinder/macpha6.element.family.mcl
-    "$STARFISHDIR/aux/mergeGroupfiles.pl" -t elementFinder/macpha6.subfamily.downstream.I1.5.mcl -q elementFinder/macpha6.cargotype.I1.5.mcl > elementFinder/macpha6.element.subfamily-cargotype.mcl
-    "$STARFISHDIR/aux/mergeGroupfiles.pl" -t elementFinder/macpha6.element.family.mcl -q elementFinder/macpha6.element.subfamily-cargotype.mcl > elementFinder/macpha6.element.famSubfamCargotype.mcl
+    # cargotype numbering restarts within each subfamily, so merge into a single ID, e.g. CephalusFamily-sf0001-ct0001
+    "$STARFISHDIR/aux/mergeGroupfiles.pl" -t elementFinder/macpha6.element.famSubfam.mcl -q elementFinder/macpha6.cargotype.S0.75.mcl > elementFinder/macpha6.element.famSubfamCargotype.mcl
     awk '{ for (i = 2; i <= NF; i++) print $i"\t"$1 }' elementFinder/macpha6.element.famSubfamCargotype.mcl > elementFinder/macpha6.element.famSubfamCargotype.txt
 
     # add family and family-subfamily-cargotype to the element metadata
@@ -456,7 +459,8 @@ check_output(){
         elementFinder/macpha6.elements.named.stats \
         elementFinder/macpha6.elements.ann.feat \
         elementFinder/macpha6.cargotype.pairs.tsv \
-        elementFinder/macpha6.cargotype.sim \
+        elementFinder/macpha6.cargotype.S0.75.mcl \
+        elementFinder/macpha6.cargotype.S0.75.element_qc.tsv \
         elementFinder/macpha6.element.famSubfamCargotype.mcl \
         regionFinder/macpha6.fog3.d600000.m1.dereplicated.txt \
         regionFinder/macpha6.fog3.d600000.m1.regions.txt \
