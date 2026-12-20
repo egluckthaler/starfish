@@ -69,6 +69,9 @@ Optional:
                            (repeats will be ignored when comparing flanks)
 --maxfrag                  consider any empty region genotype with at least 
                            1 element-associated OG as fragmented.
+--reverse                  parse flanking OGs starting from the ends of the up
+                           and downstream regions instead of from the element
+                           boundaries.
 --restrict                 do not use element-associated OGs for determining
                            region homology.
 -h, --help                 print more details and exit.
@@ -433,14 +436,11 @@ main: {
 		# I dont think we need to print out a BED formatted file of regions data, but here would be the place to do it
 		# contigID, begin, end, regionID, element/frag/empty tag, ., elementID=xxx;elementFam=xxx
 
-		# calculate pairwise Jaccard similarity between all insert, empty and fragmented haplotypes
-		# get a sense for how different regions are related to one another by calculating the mean jaccard distance between each region
-		# structured: {$region1}{$region2} = medianSim
+		# calculate pairwise Jaccard similarity between all insert, empty and fragmented haplotypes within each region
 		$datestring = localtime();
-		print "[$datestring] calculating median Jaccard similarity between all region genotypes and all regions..\n";
+		print "[$datestring] calculating Jaccard similarity between all region genotypes within each region..\n";
 		my $haploJaccardOutfile = "$opts{'outdir'}/$PREFIX.fog$opts{'flanking'}.d$opts{'distance'}.m$opts{'mismatching'}.region_genotype_jaccard.sim";
-		my $regionJaccardOutfile = "$opts{'outdir'}/$PREFIX.fog$opts{'flanking'}.d$opts{'distance'}.m$opts{'mismatching'}.region_jaccard.sim";
-		Print_median_Jaccard_sim($haplotype2OGs, $haploJaccardOutfile, $regionJaccardOutfile);
+		Print_Jaccard_sim($haplotype2OGs, $haploJaccardOutfile);
 
 		$datestring = localtime();					
 		#print "[$datestring] benchmarking: $failedFlankCount\t".scalar(keys %{$element2og})."\t".scalar(keys %{$region2element})."\t$emptyHaplotypeCount\t$emptyHaploRegionCount\t$fragHaplotypeCount\t$fragHaploRegionCount\t$validatedSiteCount\t".scalar(keys %{$dereplicatedValidatedCount})."\t$singletonEmptyCount\t$multiEmptyCount\t$singletonCount\t$multiCount\n";
@@ -588,55 +588,30 @@ sub Homologous_region_sanity_check {
 	}
 }
 
-sub Print_median_Jaccard_sim {
-	my ($haplotype2OGs, $haploJaccardOutfile, $regionJaccardOutfile) = @_;
+sub Print_Jaccard_sim {
+	my ($haplotype2OGs, $haploJaccardOutfile) = @_;
 	my $haplotypeOUT = Open_FH($haploJaccardOutfile);
 	print $haplotypeOUT "#queryRegion\ttargetRegion\tqueryRegionGenotype\ttargetRegionGenotype\tjaccardSim\n";
-	my $regionOUT = Open_FH($regionJaccardOutfile);
-	print $regionOUT "#queryRegion\ttargetRegion\tmedianJaccardSim\n";
 
+	# region genotypes are only ever compared to the other genotypes within their own region
 	my %observedPairs;
-	foreach my $regionP (keys %{$haplotype2OGs}) {
-		foreach my $regionQ (keys %{$haplotype2OGs}) { # we ultimately do want self-comparisons so we know how each haplotype within each region relates to each other
-			next if ($regionP ne $regionQ); # skip non-self comparisons temporarily while conducting benchmarking tests
-			next if (exists $observedPairs{"$regionP|$regionQ"}); #skip observed pairwise interactions
-			$observedPairs{"$regionP|$regionQ"} = 1; #mark pair as observed
-			$observedPairs{"$regionQ|$regionP"} = 1; #mark pair as observed
-			my @sims;
-			
-			# do all pairwise comparisons between all haplotypes in regionP and regionQ
-			foreach my $haplotypeP (keys %{$haplotype2OGs->{$regionP}}) {
-				foreach my $haplotypeQ (keys %{$haplotype2OGs->{$regionQ}}) {
-					next if (exists $observedPairs{"$regionP|$regionQ|$haplotypeP|$haplotypeQ"}); #skip observed pairwise interactions
-					$observedPairs{"$regionP|$regionQ|$haplotypeP|$haplotypeQ"} = 1; #mark pair in this region as observed
-					$observedPairs{"$regionQ|$regionP|$haplotypeQ|$haplotypeP"} = 1; #mark pair in this region as observed
+	foreach my $regionID (nsort keys %{$haplotype2OGs}) {
+		foreach my $haplotypeP (nsort keys %{$haplotype2OGs->{$regionID}}) {
+			foreach my $haplotypeQ (nsort keys %{$haplotype2OGs->{$regionID}}) {
+				next if (exists $observedPairs{"$regionID|$haplotypeP|$haplotypeQ"}); #skip observed pairwise interactions
+				$observedPairs{"$regionID|$haplotypeP|$haplotypeQ"} = 1; #mark pair in this region as observed
+				$observedPairs{"$regionID|$haplotypeQ|$haplotypeP"} = 1; #mark pair in this region as observed
 
-					#calculate Jaccard similarity based on distinct OGs, duplicates are ignored
-					my $distinctP = $haplotype2OGs->{$regionP}->{$haplotypeP};
-					my $distinctQ = $haplotype2OGs->{$regionQ}->{$haplotypeQ};
-		
-					my ($J_SIM) = Calculate_Jaccard_similarity($distinctP, $distinctQ);
-					push @sims, $J_SIM;
-					print $haplotypeOUT "$regionP\t$regionQ\t$haplotypeP\t$haplotypeQ\t$J_SIM\n";
-				}
+				#calculate Jaccard similarity based on distinct OGs, duplicates are ignored
+				my $distinctP = $haplotype2OGs->{$regionID}->{$haplotypeP};
+				my $distinctQ = $haplotype2OGs->{$regionID}->{$haplotypeQ};
+	
+				my ($J_SIM) = Calculate_Jaccard_similarity($distinctP, $distinctQ);
+				print $haplotypeOUT "$regionID\t$regionID\t$haplotypeP\t$haplotypeQ\t$J_SIM\n";
 			}
-			
-			# calculate median sim
-			my $median;
-			my $mid = int @sims/2;
-			my @sorted_sims = nsort @sims;
-			if (@sims % 2) {
-				$median = $sorted_sims[ $mid ];
-			} else {
-				$median = ($sorted_sims[$mid-1] + $sorted_sims[$mid])/2;
-			} 
-			
-			# print
-			print $regionOUT "$regionP\t$regionQ\t$median\n";
 		}
 	}
 }
-
 sub Calculate_Jaccard_similarity {
 	my ($distinctP, $distinctQ) = @_;
 	my $Npq = 0; #distinct annotations in common
@@ -746,7 +721,7 @@ sub Print_region_results {
 			# check if this contig has validated insertion sites
 			# order of siteIDs, begins, ends is maintained across arrays
 			my (@validatedSiteIDs, @validatedBegins, @validatedEnds);
-			foreach my $validatedSiteID (keys %{$region2validatedSites->{$regionID}}) {
+			foreach my $validatedSiteID (nsort keys %{$region2validatedSites->{$regionID}}) {
 				if ($emptyContigID eq $region2validatedSites->{$regionID}->{$validatedSiteID}) {
 					push @validatedSiteIDs, $validatedSiteID;
 					my ($emptyRange) = @{$site2feat->{$validatedSiteID}};
@@ -1126,34 +1101,21 @@ sub Merge_regions_by_haplotype {
 		my %focalRegions;
 		$focalRegions{$regionA} = 1;
 
+		# walk the tree of merged regions to gather every region connected to this one, no matter how long the chain
 		if (exists $mergedComparisons{$regionA}) {
-			# this is so brute force....
-			# iterate seven steps through the tree. if orthogroup flank algorithm is working, then probably no need to keep merging after that
-			foreach my $regionB (keys %{$mergedComparisons{$regionA}}) {
-				$focalRegions{$regionB} = 1;
-				foreach my $regionC (keys %{$mergedComparisons{$regionB}}) {
-					$focalRegions{$regionC} = 1;
-					foreach my $regionD (keys %{$mergedComparisons{$regionC}}) {
-						$focalRegions{$regionD} = 1;
-						foreach my $regionE (keys %{$mergedComparisons{$regionD}}) {
-							$focalRegions{$regionE} = 1;
-							foreach my $regionF (keys %{$mergedComparisons{$regionE}}) {
-								$focalRegions{$regionF} = 1;
-								foreach my $regionG (keys %{$mergedComparisons{$regionF}}) {
-									$focalRegions{$regionG} = 1;
-									foreach my $regionH (keys %{$mergedComparisons{$regionG}}) {
-										$focalRegions{$regionH} = 1;
-									}
-								}
-							}
-						}
-					}
+			my @regionsToCheck = ($regionA);
+			while (scalar @regionsToCheck > 0) {
+				my $focalRegionID = shift @regionsToCheck;
+				foreach my $connectedRegionID (nsort keys %{$mergedComparisons{$focalRegionID}}) {
+					next if (exists $focalRegions{$connectedRegionID});
+					$focalRegions{$connectedRegionID} = 1;
+					push @regionsToCheck, $connectedRegionID;
 				}
-			}	
+			}
 		} 
 		
 		# merge all overlapping regions into a new region
-		foreach my $focalRegion (keys %focalRegions) {
+		foreach my $focalRegion (nsort keys %focalRegions) {
 			
 			# element haplotype IDs will never be present in >1 region
 			foreach my $haplotype (@{$region2element->{$focalRegion}}) {
@@ -1163,59 +1125,27 @@ sub Merge_regions_by_haplotype {
 			# empty and frag haplotypes will be present in multiple regions from same genome if those regions had any overlap
 			# individual genomes may also have empty and fragmented regions that are now assigned to the same region
 			# if this happens, merge the empty region into the fragmented region
-			foreach my $haplotype (keys %{$region2fragmented->{$focalRegion}}) {
+			foreach my $haplotype (nsort keys %{$region2fragmented->{$focalRegion}}) {
 				if (not exists $region2fragmented{$newRegionID}{$haplotype}) {
 					@{$region2fragmented{$newRegionID}{$haplotype}} = @{$region2fragmented->{$focalRegion}->{$haplotype}};
-				} else {# if this haplotype (ie contigID) already exists within the hash, then merge its info with the existing haplotype
+				} else { # if this haplotype (ie contigID) already exists within the hash, then merge its info with the existing haplotype
+					@{$region2fragmented{$newRegionID}{$haplotype}} = Merge_haplotype_info($region2fragmented{$newRegionID}{$haplotype}, $region2fragmented->{$focalRegion}->{$haplotype});
+				}
 				
-					my @cordsA = @{$region2fragmented{$newRegionID}{$haplotype}[1]}; # looks at existing info
-					my @ogsA = @{$region2fragmented{$newRegionID}{$haplotype}[0]};
-					push @ogsA, ";";
-			
-					my @coordsB = @{$region2fragmented->{$focalRegion}->{$haplotype}[1]}; # looks at to be merged info
-					my @ogsB = @{$region2fragmented->{$focalRegion}->{$haplotype}[0]};
-					
-					# merge the info
-					push (@cordsA, @coordsB);
-					push (@ogsA, @ogsB);
-					
-					push @{$region2fragmented{$newRegionID}{$haplotype}}, \@ogsA, \@cordsA;
+				# if this haplotype was already stored as an empty genotype in this region, merge it into the fragmented genotype
+				if (exists $region2empty{$newRegionID}{$haplotype}) {
+					@{$region2fragmented{$newRegionID}{$haplotype}} = Merge_haplotype_info($region2fragmented{$newRegionID}{$haplotype}, $region2empty{$newRegionID}{$haplotype});
+					delete $region2empty{$newRegionID}{$haplotype};
 				}
 			}
 
-			foreach my $haplotype (keys %{$region2empty->{$focalRegion}}) {
-				if (not exists $region2empty{$newRegionID}{$haplotype} && not exists $region2fragmented{$newRegionID}{$haplotype}) {
+			foreach my $haplotype (nsort keys %{$region2empty->{$focalRegion}}) {
+				if (!exists $region2empty{$newRegionID}{$haplotype} && !exists $region2fragmented{$newRegionID}{$haplotype}) {
 					@{$region2empty{$newRegionID}{$haplotype}} = @{$region2empty->{$focalRegion}->{$haplotype}};
-				} elsif (exists $region2fragmented{$newRegionID}{$haplotype}) {
-					
-					my @cordsA = @{$region2fragmented{$newRegionID}{$haplotype}[1]}; # looks at existing info
-					my @ogsA = @{$region2fragmented{$newRegionID}{$haplotype}[0]};
-					push @ogsA, ";";
-			
-					my @coordsB = @{$region2empty->{$focalRegion}->{$haplotype}[1]}; # looks at to be merged info
-					my @ogsB = @{$region2empty->{$focalRegion}->{$haplotype}[0]};
-					
-					# merge the info
-					push (@cordsA, @coordsB);
-					push (@ogsA, @ogsB);
-				
-					push @{$region2fragmented{$newRegionID}{$haplotype}}, \@ogsA, \@cordsA;
-				
+				} elsif (exists $region2fragmented{$newRegionID}{$haplotype}) { # a fragmented genotype always takes precedence over an empty one
+					@{$region2fragmented{$newRegionID}{$haplotype}} = Merge_haplotype_info($region2fragmented{$newRegionID}{$haplotype}, $region2empty->{$focalRegion}->{$haplotype});
 				} elsif (exists $region2empty{$newRegionID}{$haplotype}) { # if this haplotype (ie contigID) already exists within the empty hash, then merge its info with the existing haplotype
-					
-					my @cordsA = @{$region2empty{$newRegionID}{$haplotype}[1]}; # looks at existing info
-					my @ogsA = @{$region2empty{$newRegionID}{$haplotype}[0]};
-					push @ogsA, ";";
-			
-					my @coordsB = @{$region2empty->{$focalRegion}->{$haplotype}[1]}; # looks at to be merged info
-					my @ogsB = @{$region2empty->{$focalRegion}->{$haplotype}[0]};
-					
-					# merge the info
-					push (@cordsA, @coordsB);
-					push (@ogsA, @ogsB);
-				
-					push @{$region2empty{$newRegionID}{$haplotype}}, \@ogsA, \@cordsA;
-				
+					@{$region2empty{$newRegionID}{$haplotype}} = Merge_haplotype_info($region2empty{$newRegionID}{$haplotype}, $region2empty->{$focalRegion}->{$haplotype});
 				} 
 			}
 			
@@ -1234,6 +1164,18 @@ sub Merge_regions_by_haplotype {
 	}
 	
 	return(\%region2element, \%region2empty, \%region2fragmented, $singletonMemberGroupCount, $multiMemberGroupCount, $emptyHaplotypeCount, $fragHaplotypeCount);
+}
+
+sub Merge_haplotype_info {
+	my ($existingInfo, $incomingInfo) = @_;
+	
+	# combine the OGs and coordinates of two region genotypes found on the same contig, separating their OG strings with a ;
+	my @mergedOGs = @{$existingInfo->[0]};
+	my @mergedCoords = @{$existingInfo->[1]};
+	push @mergedOGs, ";";
+	push @mergedOGs, @{$incomingInfo->[0]};
+	push @mergedCoords, @{$incomingInfo->[1]};
+	return(\@mergedOGs, \@mergedCoords);	
 }
 
 sub Merge_counter {
@@ -1349,7 +1291,7 @@ sub Group_homologous_fragmented_regions_by_ogs {
 		
 		# now evaluate the best match per genome, where best match is the gene pair whose combined set of neighbors gave greatest number of OG matches
 		
-		foreach my $omeID (keys %ome2candidates) {
+		foreach my $omeID (nsort keys %ome2candidates) {
 			my ($bestPair, $bestMatchScore, $bestDirection) = (".", "0", ".");
 			foreach my $elementID (nsort keys %{$ome2candidates{$omeID}}) {
 				foreach my $genePair (nsort keys %{$ome2candidates{$omeID}{$elementID}}) {
@@ -1444,6 +1386,13 @@ sub Parse_candidate_matches {
 	my %ome2candidates;
 	# in case of duplicate OGs in query: avoid checking the same query OG twice
 	my %examinedQueryOGs;
+	
+	# look up each query OG instead of scanning the query array once per neighboring OG
+	# structured: {OG} = 1
+	my %queryOGset;
+	foreach my $queryOG (@{$queryOGs}) {
+		$queryOGset{$queryOG} = 1;
+	}
 
 	foreach my $queryOG1 (@{$queryOGs}) {
 		
@@ -1467,12 +1416,9 @@ sub Parse_candidate_matches {
 				my %examinedOGs;
 				foreach my $upstreamOG (@upstreamOGs) {
 					next if (exists $examinedOGs{$upstreamOG});
-					foreach my $queryOG2 (@{$queryOGs}) {
-						next if (exists $examinedOGs{$queryOG2});
-						if ($queryOG2 eq $upstreamOG) {
-							$ome2candidates{$geneOmeID}{$elementID}{$geneID}{'up'}++;
-							$examinedOGs{$queryOG2} = 1;
-						}
+					if (exists $queryOGset{$upstreamOG}) {
+						$ome2candidates{$geneOmeID}{$elementID}{$geneID}{'up'}++;
+						$examinedOGs{$upstreamOG} = 1;
 					}
 				}
 			}
@@ -1485,12 +1431,9 @@ sub Parse_candidate_matches {
 				my %examinedOGs;
 				foreach my $downstreamOG (@downstreamOGs) {
 					next if (exists $examinedOGs{$downstreamOG});
-					foreach my $queryOG2 (@{$queryOGs}) {
-						next if (exists $examinedOGs{$queryOG2});
-						if ($queryOG2 eq $downstreamOG) {
-							$ome2candidates{$geneOmeID}{$elementID}{$geneID}{'down'}++;
-							$examinedOGs{$queryOG2} = 1;
-						}
+					if (exists $queryOGset{$downstreamOG}) {
+						$ome2candidates{$geneOmeID}{$elementID}{$geneID}{'down'}++;
+						$examinedOGs{$downstreamOG} = 1;
 					}
 				}
 			}
@@ -1555,7 +1498,7 @@ sub Group_homologous_empty_regions_by_ogs {
 		
 		# now evaluate the best match per genome, where best match is the gene whose neighbors gave greatest number of OG matches
 		
-		foreach my $omeID (keys %ome2candidates) {
+		foreach my $omeID (nsort keys %ome2candidates) {
 			my ($bestID, $bestMatchScore, $bestDirection) = (".", "0", ".");
 			foreach my $elementID (nsort keys %{$ome2candidates{$omeID}}) {
 				foreach my $geneID (nsort keys %{$ome2candidates{$omeID}{$elementID}}) {
@@ -2146,7 +2089,9 @@ sub Parse_tagged_genes_from_bed {
 
 sub Parse_tagged_genes_from_gff {
 	my ($gffFile, $NAMEFIELD, $TARGETFEAT) = @_;
-	my %tag2feat;
+	
+	# there is currently no way of identifying tyr genes if a gff is provided, so tyr2feat is always empty here
+	my (%tyr2feat, %tag2feat);
 	my $datestring = localtime();
 	open (my $IN, '<', $gffFile) or die("[$datestring] error: can't open $gffFile for reading\n");
 	while (my $line = <$IN>) {
@@ -2158,7 +2103,7 @@ sub Parse_tagged_genes_from_gff {
 		my $seqID = $1;
 		push @{$tag2feat{$seqID}}, "${begin}-${end}", $contigID;
 	}
-	return(\%tag2feat);	
+	return(\%tyr2feat, \%tag2feat);	
 }
 
 sub Parse_element_features {
@@ -2248,7 +2193,7 @@ sub Parse_neighboring_OG_strings {
 									# check if the neighboring OG string is as saturated as it gets
 									# since we are looking at the upstream and downstream simultaneously, we are really measuring saturation in the region between focalGene and targetGene, including both the focal gene and target gene
 									$signalSaturation{$gene2og->{$targetGeneID}} = 1 if ($og2signal->{$gene2og->{$targetGeneID}} == $MAXSIGNAL);
-									$signalSaturation{$gene2og->{$focalGeneID}} = 1 if ($og2signal->{$gene2og->{$targetGeneID}} == $MAXSIGNAL);
+									$signalSaturation{$gene2og->{$focalGeneID}} = 1 if ($og2signal->{$gene2og->{$focalGeneID}} == $MAXSIGNAL);
 									last if (scalar (keys %signalSaturation >= $MAXFLANK));
 								} 
 							}
