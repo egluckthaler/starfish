@@ -88,7 +88,6 @@ main: {
 	my %opts;
 	GetOptions(\%opts, 
 		'feat|F=s',
-		'assembly|a=s',
 		'stats|S=s',
 		'prefix|x=s',
 		'outdir|o=s',
@@ -218,7 +217,8 @@ main: {
 						
 						# this is where we skip features whose beginning, middle or end overlap with a restricted coordinate
 						if (defined $restrictedCoords) {
-							next if (exists $restrictedCoords->{$contig}->{$featBegin} || exists $restrictedCoords->{$contig}->{$featEnd} || exists $restrictedCoords->{$contig}->{$featMid});
+							my ($isRestricted) = Check_restricted_coords($restrictedCoords->{$contig}, $featBegin, $featMid, $featEnd);
+							next if ($isRestricted == 1);
 						}
 						$contig2gene{$contig}{$pos}{$seqID} = $gffInfo->{$contig}->{$pos}->{$seqID};
 						push @{$gene2pos{$seqID}}, $contig, $featBegin, $featEnd;
@@ -408,14 +408,12 @@ main: {
 		my $dereplicatedOutfile = "$opts{'outdir'}/$PREFIX.fog$opts{'flanking'}.d$opts{'distance'}.m$opts{'mismatching'}.dereplicated.txt";
 		Print_dereplicated_results($region2elementGroup, $dereplicatedElements, $dereplicatedOutfile);
 		
-		# print a genotyping summary report, including minimum number of mismatches observed within each region, across all elements, frags and empties
-		# will also print out some summary stats of element and empty count to STDOUT
+		# print out some summary stats of element and empty count to STDOUT
+		# a per-region summary file can be printed from the results with aux/summarizeDereplicate.pl
 		$datestring = localtime();
 		print "[$datestring] found ".scalar(keys %{$dereplicatedValidatedCount})." regions with at least 1 cross-referenced element-insertion site pair\n";
 
-		# outsourced the printing of this function to utils/summarizeDereplicate.pl
-		my $summaryOutfile = "$opts{'outdir'}/$PREFIX.fog$opts{'flanking'}.d$opts{'distance'}.m$opts{'mismatching'}.summary.txt";
-		my ($singletonEmptyCount, $multiEmptyCount, $singletonCount, $multiCount) = Print_summary_report($region2elementGroup, $element2og, $region2empty, $region2fragmented, $region2validatedSites, $dereplicatedValidatedCount, $opts{'separator'}, $summaryOutfile);
+		my ($singletonEmptyCount, $multiEmptyCount, $singletonCount, $multiCount) = Print_summary_report($region2elementGroup, $region2empty, $region2fragmented, $opts{'separator'});
 
 		# format data into matrix
 		my ($starship2region, $genome2region, $regionIDs) = Format_starship_matrix($region2elementGroup, $region2empty, $region2fragmented, $region2validatedTyr, $opts{'separator'});
@@ -515,97 +513,37 @@ sub Format_starship_matrix {
 }
 
 sub Print_summary_report {
-	my ($region2elementGroup, $element2og, $region2empty, $region2fragmented, $region2validatedSites, $dereplicatedValidatedCount, $SEP, $summaryOutfile) = @_;
+	my ($region2elementGroup, $region2empty, $region2fragmented, $SEP) = @_;
 	my ($singletonEmptyCount, $multiEmptyCount, $singletonCount, $multiCount) = (0,0,0,0);
-	#my ($OUT) = Open_FH($summaryOutfile);
-	
-	#print $OUT "#regionID\tmaxMismatching\tstarshipElements\tstarshipFamilies\trefsWithValidatedSites\temptyRegions\temptyInsertionSites\tfragmentedRegions\tfragmentedInsertionSites\tomesWithElement\tomesWithEmpty\tomesWithFrag\n";
 
 	foreach my $regionID (nsort keys %{$region2elementGroup}) {
-		my ($elementCount, $familyCount, $emptyRegionCount, $fragmentedRegionCount, $emptySiteCount, $fragmentedSiteCount, $validatedCount, $maxMismatches) = (0,0,0,0,0,0,0,0);
 		my (%genomeElementCount, %genomeEmptyCount, %genomeFragCount); # keep track of how many genomes have at least 1 of each allele at this region
-		my %OGstrings;
 		
 		# gather element info
 		foreach my $elementGroupID (nsort keys %{$region2elementGroup->{$regionID}}) {
-			$familyCount++;	
 			foreach my $elementID (nsort keys %{$region2elementGroup->{$regionID}->{$elementGroupID}}) {
-				$elementCount++;
 				my ($omeID) = split/$SEP/, $elementID;
 				$genomeElementCount{$omeID} = 1;
-				my $OGstring = join(",", @{$element2og->{$elementID}[0]});
-				$OGstring =~ s/\.,//;
-				$OGstrings{$OGstring} = 1; # we want identical strings to be present only once
 			}
 		}
 				
 		# gather empty info
 		# structured: {regionID}{contigID} = \@OGs, \@unsortedCoords
 		foreach my $emptyContigID (nsort keys %{$region2empty->{$regionID}}) {
-			
-			$emptyRegionCount++;
 			my ($omeID) = split/$SEP/, $emptyContigID;
 			$genomeEmptyCount{$omeID} = 1;
-						
-			my $OGstring = join(",", @{$region2empty->{$regionID}->{$emptyContigID}[0]});
-			$OGstrings{$OGstring} = 1; # we want identical strings to be present only once
-
-			# check if this contig has insertion sites
-			foreach my $validatedSiteID (keys %{$region2validatedSites->{$regionID}}) {
-				if ($emptyContigID eq $region2validatedSites->{$regionID}->{$validatedSiteID}) {
-					$emptySiteCount++;
-				}
-			}
 		}
 
 		# gather fragmented info
 		# structured: {regionID}{contigID} = \@OGs, \@unsortedCoords
 		foreach my $fragmentedContigID (nsort keys %{$region2fragmented->{$regionID}}) {
-			
-			$fragmentedRegionCount++;
 			my ($omeID) = split/$SEP/, $fragmentedContigID;
 			$genomeFragCount{$omeID} = 1;
-						
-			my $OGstring = join(",", @{$region2fragmented->{$regionID}->{$fragmentedContigID}[0]});
-			$OGstring =~ s/\.,//;
-			$OGstrings{$OGstring} = 1; # we want identical strings to be present only once
-
-			# check if this contig has insertion sites
-			foreach my $validatedSiteID (keys %{$region2validatedSites->{$regionID}}) {
-				if ($fragmentedContigID eq $region2validatedSites->{$regionID}->{$validatedSiteID}) {
-					$fragmentedSiteCount++;
-				}
-			}
 		}
 
-
-		# calculate the maximum observed mismatches between any two OGstrings
-		my %observedPairs;
-		foreach my $OGstring1 (keys %OGstrings) {
-			my (@OGs1) = split/,/, $OGstring1;
-			foreach my $OGstring2 (keys %OGstrings) {
-				next if ($OGstring1 eq $OGstring2);
-				next if (exists $observedPairs{$OGstring1}{$OGstring2});
-				$observedPairs{$OGstring1}{$OGstring2} = 1;
-				$observedPairs{$OGstring2}{$OGstring1} = 1;
-				my (@OGs2) = split/,/, $OGstring2;
-				my $mismatches = 0;
-				foreach my $OG1 (@OGs1) {
-					my $matchFound = 0;
-					foreach my $OG2 (@OGs2) {
-						$matchFound = 1 if ($OG1 eq $OG2);
-					}
-					$mismatches++ if ($matchFound == 0);
-				}
-				$maxMismatches = $mismatches if ($mismatches > $maxMismatches);
-			}
-		}	
-
-		$validatedCount = $dereplicatedValidatedCount->{$regionID} if (defined $dereplicatedValidatedCount->{$regionID});
 		my $omesWithElement = scalar (keys %genomeElementCount);
 		my $omesWithEmpty = scalar (keys %genomeEmptyCount);
 		my $omesWithFrag = scalar (keys %genomeFragCount);
-		#print $OUT "$regionID\t$maxMismatches\t$elementCount\t$familyCount\t$validatedCount\t$emptyRegionCount\t$emptySiteCount\t$fragmentedRegionCount\t$fragmentedSiteCount\t$omesWithElement\t$omesWithEmpty\t$omesWithFrag\n";		
 	
 		$singletonEmptyCount++ if (($omesWithElement == 1) && (($omesWithEmpty >= 1) || ($omesWithFrag >= 1)));
 		$multiEmptyCount++ if (($omesWithElement > 1) && (($omesWithEmpty >= 1) || ($omesWithFrag >= 1)));
@@ -782,9 +720,7 @@ sub Print_region_results {
 				if (defined $element2og && exists $element2og->{$elementID}) {
 				
 					# print region range, determined by sorting the coordinates and grabbing the smallest and largest
-					my @range = nsort @{$element2og->{$elementID}[1]};
-					my $regionBegin = shift @range;
-					my $regionEnd = pop @range;
+					my ($regionBegin, $regionEnd) = Min_max_coords($element2og->{$elementID}[1]);
 					print $OUT "$regionBegin\t$regionEnd\t";
 				
 					# print flanking OG string				
@@ -827,9 +763,7 @@ sub Print_region_results {
 			print $OUT "$regionID\t.\t".join(",", @validatedSiteIDs)."\tempty\t$emptyContigID\t".join(",", @validatedBegins)."\t".join(",", @validatedEnds)."\t";
 			
 			# print region range, determined by sorting the coordinates and grabbing the smallest and largest
-			my @range = nsort @{$region2empty->{$regionID}->{$emptyContigID}[1]};
-			my $regionBegin = shift @range;
-			my $regionEnd = pop @range;
+			my ($regionBegin, $regionEnd) = Min_max_coords($region2empty->{$regionID}->{$emptyContigID}[1]);
 	
 			print $OUT "$regionBegin\t$regionEnd\t";
 		
@@ -881,9 +815,7 @@ sub Print_region_results {
 			print $OUT "$regionID\t.\t".join(",", @validatedSiteIDs)."\tfrag\t$fragmentedContigID\t".join(",", @validatedBegins)."\t".join(",", @validatedEnds)."\t";
 			
 			# print region range, determined by sorting the coordinates and grabbing the smallest and largest
-			my @range = nsort @{$region2fragmented->{$regionID}->{$fragmentedContigID}[1]};
-			my $regionBegin = shift @range;
-			my $regionEnd = pop @range;
+			my ($regionBegin, $regionEnd) = Min_max_coords($region2fragmented->{$regionID}->{$fragmentedContigID}[1]);
 	
 			print $OUT "$regionBegin\t$regionEnd\t";
 		
@@ -1056,9 +988,7 @@ sub Cross_reference_tagged_genes {
 				foreach my $tagID (keys %{$tag2featReshaped{$fragContigID}}) {	
 					my ($tagRange, $tagContigID) = @{$tag2feat->{$tagID}};
 					my ($tagBegin, $tagEnd) = split/-/, $tagRange;
-					my @fragRange = nsort @{$region2fragmented->{$regionID}->{$fragContigID}[1]};
-					my $fragBegin = shift @fragRange;
-					my $fragEnd = pop @fragRange;
+					my ($fragBegin, $fragEnd) = Min_max_coords($region2fragmented->{$regionID}->{$fragContigID}[1]);
 					
 					# check that tag coords are contained within frag coords; if they are, then tag is validated
 					if (($tagBegin > $fragBegin) && ($tagBegin < $fragEnd) && ($tagEnd > $fragBegin) && ($tagEnd < $fragEnd)) {
@@ -1104,9 +1034,7 @@ sub Validate_insertion_sites {
 				foreach my $regionContigID (keys %{$region2empty->{$regionID}}) {
 					if ($siteContigID eq $regionContigID) {
 						
-						my @regionRange = nsort @{$region2empty->{$regionID}->{$regionContigID}[1]};
-						my $regionBegin = shift @regionRange;
-						my $regionEnd = pop @regionRange;
+						my ($regionBegin, $regionEnd) = Min_max_coords($region2empty->{$regionID}->{$regionContigID}[1]);
 						
 						# check that site coords are contained within region coords; if they are, then site is validated
 						if (($siteBegin >= $regionBegin) && ($siteBegin <= $regionEnd) && ($siteEnd >= $regionBegin) && ($siteEnd <= $regionEnd)) {
@@ -1118,9 +1046,7 @@ sub Validate_insertion_sites {
 				foreach my $regionContigID (keys %{$region2fragmented->{$regionID}}) {
 					if ($siteContigID eq $regionContigID) {
 						
-						my @regionRange = nsort @{$region2fragmented->{$regionID}->{$regionContigID}[1]};
-						my $regionBegin = shift @regionRange;
-						my $regionEnd = pop @regionRange;
+						my ($regionBegin, $regionEnd) = Min_max_coords($region2fragmented->{$regionID}->{$regionContigID}[1]);
 						
 						# check that site coords are contained within region coords; if they are, then site is validated
 						if (($siteBegin >= $regionBegin) && ($siteBegin <= $regionEnd) && ($siteEnd >= $regionBegin) && ($siteEnd <= $regionEnd)) {
@@ -1316,12 +1242,10 @@ sub Merge_counter {
 	foreach my $contigA (keys %{$regions->{$regionA}}) { 
 		# look at the same contig if it exists in regionB and calculate overlap between the two haplotypes
 		if (exists $regions->{$regionB}->{$contigA}) { 
-			my @sortedA = nsort @{$regions->{$regionA}->{$contigA}[1]};
-			my ($beginA, $endA) = ($sortedA[0], $sortedA[-1]);
+			my ($beginA, $endA) = Min_max_coords($regions->{$regionA}->{$contigA}[1]);
 			my $lengthA = $endA - $beginA + 1;
 
-			my @sortedB = nsort @{$regions->{$regionB}->{$contigA}[1]};
-			my ($beginB, $endB) = ($sortedB[0], $sortedB[-1]);
+			my ($beginB, $endB) = Min_max_coords($regions->{$regionB}->{$contigA}[1]);
 			my $lengthB = $endB - $beginB + 1;
 	
 			my $shortest = $lengthA;
@@ -1605,8 +1529,7 @@ sub Group_homologous_empty_regions_by_ogs {
 			
 			# grab all the OGs flanking this element
 			my @queryOGs = @{$element2og->{$elementID}[0]};
-			my @queryCoords = nsort @{$element2og->{$elementID}[1]};
-			my ($queryBegin, $queryEnd) = ($queryCoords[0], $queryCoords[-1]);
+			my ($queryBegin, $queryEnd) = Min_max_coords($element2og->{$elementID}[1]);
 			my $queryLength = $queryEnd - $queryBegin + 1;
 			
 			# parse the flanking region length
@@ -1654,8 +1577,7 @@ sub Group_homologous_empty_regions_by_ogs {
 				my $bestContigID = $gene2neighboringOGs->{$bestID}->{$bestDirection}[2];
 				
 				# sanity check: if the best empty site is actually > MAXEMPTYCONSTANT the length of the longest flanking region flanking an element, then this is probably a false positive 
-				my @sortedBestCoords = nsort @bestCoords;
-				my ($bestBegin, $bestEnd) = ($sortedBestCoords[0], $sortedBestCoords[-1]);
+				my ($bestBegin, $bestEnd) = Min_max_coords(\@bestCoords);
 				my $bestLength = $bestEnd - $bestBegin + 1;
 				next if ($bestLength >= ($EMPTYCONSTANT * $largestFlankingRegion));
 				
@@ -1676,9 +1598,7 @@ sub Check_overlapping_elements {
 	my ($elementCoords, $testCoords) = @_;
 	my $elementOverlap = 0;
 	
-	my @sortedTestCoords = nsort @{$testCoords};
-	my $testBegin = shift @sortedTestCoords;
-	my $testEnd = pop @sortedTestCoords;
+	my ($testBegin, $testEnd) = Min_max_coords($testCoords);
 	
 	foreach my $elementID (keys %{$elementCoords}) {
 		my ($elementBegin, $elementEnd) = split/-/, $elementCoords->{$elementID};
@@ -1703,6 +1623,19 @@ sub Consolidate_regions_by_ogs {
 	# as long as we match 1 element in the group with the given criteria, include the query element in this group
 	
 	# cross-reference all elements in each group to each other; consolidate two groups if at least 1 element from each matches each other
+	# look up each element's OGs instead of scanning its array over and over
+	# structured: {elementID}{OG} = 1, ignoring the null marker for the insertion element
+	my ($element2ogSet) = Parse_og_sets($element2og);
+	
+	# keep track of which elements belong to which region, so only elements that share enough OGs with a query need to be evaluated
+	my %og2element;
+	foreach my $regionID (keys %{$region2elementTemp}) {
+		foreach my $elementID (@{$region2elementTemp->{$regionID}}) {
+			foreach my $og (keys %{$element2ogSet->{$elementID}}) {
+				push @{$og2element{$og}}, $elementID;
+			}
+		}
+	}
 	my (%examinedRegionPairs, %mergedRegions);
 	foreach my $queryRegionID (nsort keys %{$region2elementTemp}) {
 		
@@ -1712,6 +1645,9 @@ sub Consolidate_regions_by_ogs {
 		foreach my $queryElementID (nsort @{$region2elementTemp->{$queryRegionID}}) {
 	
 			my @queryOGs = @{$element2og->{$queryElementID}[0]};
+			
+			# only elements that share enough OGs with the query can ever match it, so ignore all others
+			my ($candidateElements) = Parse_candidate_elements($element2ogSet->{$queryElementID}, \%og2element, $MISMATCHING);
 			
 			# iterate through all other targetRegions and look for a match
 			foreach my $targetRegionID (nsort keys %{$region2elementTemp}) {
@@ -1723,32 +1659,9 @@ sub Consolidate_regions_by_ogs {
 				
 				foreach my $targetElementID (nsort @{$region2elementTemp->{$targetRegionID}}) {
 					
-					my %examinedOGs; # keep track of which OGs have already been examined, so we don't check them twice
-					my $mismatchCount = 0;
-					my @targetOGs = @{$element2og->{$targetElementID}[0]};
-
-					foreach my $queryOG (@queryOGs) {
-						my $matchingOGs = 0;
-						next if ($queryOG =~ m/^\.$/); # the null marker for insertion element
-						
-						# if duplicate OGs exist in the query, after observing the first match, ignore all others
-						# iterate through all targetOGs and attempt to find a match
-						if (not exists $examinedOGs{$queryOG}) {
-							foreach my $targetOG (@targetOGs) {
-								next if ($targetOG =~ m/^\.$/); # the null marker for insertion element
-								if ($queryOG eq $targetOG) {
-									$matchingOGs = 1;
-									$examinedOGs{$queryOG} = 1; # if we have a match, don't allow this same match to be evaluated again
-								}
-							}
-						} else {
-							next;
-						}
-						
-						# if none of the targetOGs match the given queryOG, then count a mismatch
-						$mismatchCount++ if ($matchingOGs == 0);
-						last if ($mismatchCount > $MISMATCHING);
-					}
+					next if ((defined $candidateElements) && (not exists $candidateElements->{$targetElementID}));
+					my ($mismatchCount) = Count_og_mismatches(\@queryOGs, $element2ogSet->{$targetElementID}, $MISMATCHING);
+					
 					# set whole region as matching if overlap is found between queryElementId and targetElementID
 					$matchingRegions{$targetRegionID} = 1 if ($mismatchCount <= $MISMATCHING);
 					last if (exists $matchingRegions{$targetRegionID}); # no need to compare any more target elements once we have at least 1 match
@@ -1806,70 +1719,50 @@ sub Group_homologous_flanking_regions_by_ogs {
 	my %region2element;
 	my $multiMemberGroupCount = 0;
 	
+	# look up each element's OGs instead of scanning its array over and over
+	# structured: {elementID}{OG} = 1, ignoring the null marker for the insertion element
+	my ($element2ogSet) = Parse_og_sets($element2og);
+	
 	# iterate through each element, starting with those that have the most flanking OGs
 	# as long as we match 1 element in the group with the given criteria, include the query element in this group
 	
+	# group IDs are named in increasing order as they are created, so this array holds them in the same order as nsort would
+	my (@groupOrder, %og2element);
 	my ($groupCount) = (0);
 	foreach my $elementID (nsort keys %{$element2og}) {
 		
 		my @queryOGs = @{$element2og->{$elementID}[0]};
 		
-		if (scalar keys %region2element == 0) { # will invoke on the very first pass
+		# only elements that share enough OGs with the query can ever match it, so ignore all others
+		my ($candidateElements) = Parse_candidate_elements($element2ogSet->{$elementID}, \%og2element, $MISMATCHING);
+		
+		# evaluate against all other elements in all other groups, and add it to an existing group if a match is found
+		my $groupFound = 0;
+		foreach my $groupID (@groupOrder) {
+			foreach my $groupElementID (@{$region2element{$groupID}}) {
+				next if ((defined $candidateElements) && (not exists $candidateElements->{$groupElementID}));
+				my ($mismatchCount) = Count_og_mismatches(\@queryOGs, $element2ogSet->{$groupElementID}, $MISMATCHING);
+				$groupFound = 1 if ($mismatchCount <= $MISMATCHING);
+				last if ($groupFound == 1);
+			}
+			if ($groupFound == 1) {
+				push @{$region2element{$groupID}}, $elementID;
+				last;
+			}
+		}
+		
+		# if no group has been found after iterating through all groups, assign this element to a new group
+		if ($groupFound == 0) {
 			$groupCount++;
 			my $formattedCount = sprintf("%04d", $groupCount);
 			my $groupID = "region$formattedCount";
 			push @{$region2element{$groupID}}, $elementID;
-		} else {
-
-			# evaluate against all other elements in all other groups, and add it to an existing group if a match is found
-			my $groupFound = 0;
-			foreach my $groupID (nsort keys %region2element) {
-				foreach my $groupElementID (nsort @{$region2element{$groupID}}) {
-					
-					my %examinedOGs; # keep track of which OGs have already been examined, so we don't check them twice
-					my $mismatchCount = 0;
-					my @targetOGs = @{$element2og->{$groupElementID}[0]};
-					
-					foreach my $queryOG (@queryOGs) {
-						
-						my $matchingOGs = 0;
-						
-						next if ($queryOG =~ m/^\.$/); # the null marker for insertion element
-						
-						# if duplicate OGs exist in the query, after observing the first match, ignore all others
-						# iterate through all targetOGs and attempt to find a match
-						if (not exists $examinedOGs{$queryOG}) {
-							foreach my $targetOG (@targetOGs) {
-								next if ($targetOG =~ m/^\.$/); # the null marker for insertion element
-								if ($queryOG eq $targetOG) {
-									$matchingOGs = 1;
-									$examinedOGs{$queryOG} = 1; # if we have a match, don't allow this same match to be evaluated again
-								}
-							}
-						} else {
-							next; # if query OG has already been evaluated, skip it
-						}
-						
-						# if none of the targetOGs match the given queryOG, then count a mismatch
-						$mismatchCount++ if ($matchingOGs == 0);
-						last if ($mismatchCount > $MISMATCHING);
-					}
-					$groupFound = 1 if ($mismatchCount <= $MISMATCHING);
-					last if ($groupFound == 1);
-				}
-				if ($groupFound == 1) {
-					push @{$region2element{$groupID}}, $elementID;
-					last;
-				}
-			}
-			
-			# if no group has been found after iterating through all groups, assign this element to a new group
-			if ($groupFound == 0) {
-				$groupCount++;
-				my $formattedCount = sprintf("%04d", $groupCount);
-				my $groupID = "region$formattedCount";
-				push @{$region2element{$groupID}}, $elementID;
-			}
+			push @groupOrder, $groupID;
+		}
+		
+		# this element can now be matched by the elements that come after it
+		foreach my $queryOG (keys %{$element2ogSet->{$elementID}}) {
+			push @{$og2element{$queryOG}}, $elementID;
 		}
 	}
 	
@@ -1880,16 +1773,110 @@ sub Group_homologous_flanking_regions_by_ogs {
 	return(\%region2element, $multiMemberGroupCount);
 }
 
+sub Parse_og_sets {
+	my ($element2og) = @_;
+	
+	# structured: {elementID}{OG} = 1
+	my %element2ogSet;
+	foreach my $elementID (keys %{$element2og}) {
+		foreach my $og (@{$element2og->{$elementID}[0]}) {
+			next if ($og =~ m/^\.$/); # the null marker for insertion element
+			$element2ogSet{$elementID}{$og} = 1;
+		}
+	}
+	return(\%element2ogSet);	
+}
+
+sub Count_og_mismatches {
+	my ($queryOGs, $targetOGs, $MISMATCHING) = @_;
+	
+	# count how many of the query OGs are missing from the target
+	# if duplicate OGs exist in the query, after observing the first match, ignore all others
+	my %examinedOGs;
+	my $mismatchCount = 0;
+	foreach my $queryOG (@{$queryOGs}) {
+		next if ($queryOG =~ m/^\.$/); # the null marker for insertion element
+		next if (exists $examinedOGs{$queryOG}); # if query OG has already matched, skip it
+		if (exists $targetOGs->{$queryOG}) {
+			$examinedOGs{$queryOG} = 1; # if we have a match, don't allow this same match to be evaluated again
+		} else {
+			$mismatchCount++;
+		}
+		last if ($mismatchCount > $MISMATCHING);
+	}
+	return($mismatchCount);	
+}
+
+sub Parse_candidate_elements {
+	my ($queryOGset, $og2element, $MISMATCHING) = @_;
+	
+	# an element missing more than MISMATCHING of the query's OGs can never match it, so only retain elements that share enough OGs
+	# structured: {elementID} = 1
+	my (%sharedOGcount, %candidateElements);
+	my $minSharedOGs = (scalar keys %{$queryOGset}) - $MISMATCHING;
+	return(undef) if ($minSharedOGs <= 0); # every element is a candidate when the query has fewer OGs than the allowed mismatches
+	foreach my $queryOG (keys %{$queryOGset}) {
+		foreach my $targetElementID (@{$og2element->{$queryOG}}) {
+			$sharedOGcount{$targetElementID}++;
+		}
+	}
+	foreach my $targetElementID (keys %sharedOGcount) {
+		$candidateElements{$targetElementID} = 1 if ($sharedOGcount{$targetElementID} >= $minSharedOGs);
+	}
+	return(\%candidateElements);	
+}
+
+sub Min_max_coords {
+	my ($coords) = @_;
+	
+	# grab the smallest and largest coordinate in an unsorted list of coordinates
+	my ($minCoord, $maxCoord);
+	foreach my $coordinate (@{$coords}) {
+		$minCoord = $coordinate if ((not defined $minCoord) || ($coordinate < $minCoord));
+		$maxCoord = $coordinate if ((not defined $maxCoord) || ($coordinate > $maxCoord));
+	}
+	return($minCoord, $maxCoord);	
+}
+
+sub Sort_contig_positions {
+	my ($contig2gene, $sortedPositions, $contigID) = @_;
+	
+	# sort the positions of all genes on a contig only once, and remember them for the next time this contig comes up
+	if (not exists $sortedPositions->{$contigID}) {
+		my @positions = sort { $a <=> $b } keys %{$contig2gene->{$contigID}};
+		$sortedPositions->{$contigID} = \@positions;
+	}
+	return($sortedPositions->{$contigID});	
+}
+
+sub Find_position_index {
+	my ($positions, $target) = @_;
+	
+	# find the index of the first sorted position that is greater than or equal to the target coordinate
+	my ($low, $high) = (0, scalar @{$positions});
+	while ($low < $high) {
+		my $middle = int(($low + $high) / 2);
+		if ($positions->[$middle] < $target) {
+			$low = $middle + 1;
+		} else {
+			$high = $middle;
+		}
+	}
+	return($low);	
+}
+
 sub Parse_internal_OGs {
 	my ($element2feat, $contig2gene, $gene2og) = @_;
-	my (%internalOGs);
+	my (%internalOGs, %sortedPositions);
 	foreach my $elementID (keys %{$element2feat}) {
 		my ($range, $contigID) = @{$element2feat->{$elementID}};
 		my ($begin, $end) = split/-/, $range;
-		
+
 		# grab internal OGs by iterating past the begining coordinate of the element in an increasing manner until the end coordinate
 		# grab the downstream set of OGs by iterating past the end coordinate of the element in an increasing manner
-		foreach my $genePos (sort { $a <=> $b } keys %{$contig2gene->{$contigID}}) {
+		my ($genePositions) = Sort_contig_positions($contig2gene, \%sortedPositions, $contigID);
+		for (my $geneIndex = Find_position_index($genePositions, $begin); $geneIndex < scalar @{$genePositions}; $geneIndex++) {
+			my $genePos = $genePositions->[$geneIndex];
 			if (($genePos >= $begin) && ($genePos <= $end)) {
 				my ($geneOG);
 				foreach my $geneID (keys %{$contig2gene->{$contigID}->{$genePos}}) { # there should only ever be 1
@@ -1909,18 +1896,22 @@ sub Parse_internal_OGs {
 
 sub Parse_flanking_OGs {
 	my ($element2feat, $contig2gene, $gene2og, $og2signal, $FLANKING, $DISTANCE, $MISMATCHING, $REVERSE, $MAXSIGNAL) = @_;
-	my (%element2og, %focalOGs);
-	
+	my (%element2og, %focalOGs, %sortedPositions);
+
 	foreach my $elementID (keys %{$element2feat}) {
 		my ($range, $contigID) = @{$element2feat->{$elementID}};
 		my ($begin, $end) = split/-/, $range;
-		
+
+		# sort the positions of all genes on this contig once, so each element can start iterating at its own boundaries
+		my ($genePositions) = Sort_contig_positions($contig2gene, \%sortedPositions, $contigID);
+
 		# approach flanking by heading OUT from the insertion element  <== * ==>
 		# grab the upstream set of OGs by iterating past the begining coordinate of the element in a decreasing manner until max distance is reached
 		my (@upFlankingOGs, @upFlankingCoords);
 		my $distanceCount = 0;
 		my %upstreamMaxSignalCount; # keeps track of whether we have saturated the upstream with FLANKING OGs with maxsignal
-		foreach my $genePos (sort { $b <=> $a } keys %{$contig2gene->{$contigID}}) {
+		for (my $upIndex = Find_position_index($genePositions, $begin) - 1; $upIndex >= 0; $upIndex--) { # start at the nearest gene upstream of the element and head out
+			my $genePos = $genePositions->[$upIndex];
 			if ($genePos < $begin) {
 				$distanceCount = $begin - $genePos + 1; # for each gene always calculate an updated distance from the gene to the insertion element
 			
@@ -1949,7 +1940,8 @@ sub Parse_flanking_OGs {
 		my (@downFlankingOGs, @downFlankingCoords);
 		my ($downstreamCount) = (0);
 		my %downstreamMaxSignalCount; # keeps track of whether we have saturated the downstream with FLANKING OGs with maxsignal
-		foreach my $genePos (sort { $a <=> $b } keys %{$contig2gene->{$contigID}}) {
+		for (my $downIndex = Find_position_index($genePositions, $end + 1); $downIndex < scalar @{$genePositions}; $downIndex++) { # start at the nearest gene downstream of the element and head out
+			my $genePos = $genePositions->[$downIndex];
 			if ($genePos > $end) {
 				
 				$distanceCount = $genePos - $end + 1; # for each gene always calculate an updated distance from the gene to the insertion element
@@ -2190,18 +2182,22 @@ sub Parse_neighboring_OG_strings {
 	my ($gene2og, $contig2gene, $focalOGs, $og2signal, $DISTANCE, $MINFLANK, $MAXFLANK, $REVERSE, $MAXSIGNAL) = @_;
 	
 	# structured: {gene}{up/down} = \@OGs, \@coords, $contigID
-	my (%gene2neighboringOGsSorted, %gene2neighboringOGsFinal);
-	
+	my (%gene2neighboringOGsSorted, %gene2neighboringOGsFinal, %sortedPositions);
+
 	# keep track of all features that overal with a restricted coord to speed up computation
 	my %restrictedGeneIDs;
-	
+
 	foreach my $contigID (keys %{$contig2gene}) {
+
+		# sort the positions of all genes on this contig once, so each focal gene can start iterating at its own position
+		my ($genePositions) = Sort_contig_positions($contig2gene, \%sortedPositions, $contigID);
 		
 		# approach flanking by heading OUT from each focal gene
 		# grab the upstream set of OGs by iterating past the begining coordinate of the gene in a decreasing manner until max distance is reached
 		# since the genes are arranged linearly, the upstream neighboring genes up to gene X of a focal gene will be the downstream neighboring genes of gene X
 		
-		foreach my $focalGeneBegin (sort { $a <=> $b } keys %{$contig2gene->{$contigID}}) {
+		for (my $focalIndex = 0; $focalIndex < scalar @{$genePositions}; $focalIndex++) {
+			my $focalGeneBegin = $genePositions->[$focalIndex];
 			my $focalGeneEnd = $focalGeneBegin + $DISTANCE;
 
 			foreach my $focalGeneID (nsort keys %{$contig2gene->{$contigID}->{$focalGeneBegin}}) { # there should only ever be 1, but sometimes could be more than 1
@@ -2222,7 +2218,9 @@ sub Parse_neighboring_OG_strings {
 					# store a maxsignal saturation score for all genes; stop iterating once neighboring OG string is saturated with OGs with the highest signal
 					my %signalSaturation;
 	
-					foreach my $targetGeneBegin (sort { $a <=> $b } keys %{$contig2gene->{$contigID}}) { # will ensure that focalGene is evaluated against itself so its own info gets into its own hash
+					for (my $targetIndex = $focalIndex; $targetIndex < scalar @{$genePositions}; $targetIndex++) { # starting at the focal gene itself ensures that its own info gets into its own hash
+						my $targetGeneBegin = $genePositions->[$targetIndex];
+						last if ($targetGeneBegin > $focalGeneEnd); # no need to keep going once we are past the max distance
 						if (($targetGeneBegin >= $focalGeneBegin) && ($targetGeneBegin <= $focalGeneEnd)) {
 						
 							foreach my $targetGeneID (nsort keys %{$contig2gene->{$contigID}->{$targetGeneBegin}}) { # there should only ever be 1
@@ -2350,11 +2348,28 @@ sub Restrict_starship_coords {
 	foreach my $starshipID (keys %{$element2feat}) {
 		my ($range, $contigID) = @{$element2feat->{$starshipID}};
 		my ($begin, $end) = split/-/, $range;
-		for my $coordinate ($begin..$end) { # mark each coordinate in starship as restricted
-			$restrictedCoords{$contigID}{$coordinate} = 1;
-		}
+		push @{$restrictedCoords{$contigID}}, [$begin, $end]; # mark the span of each starship as restricted
 	}
-	return(\%restrictedCoords);	
+	return(\%restrictedCoords);
+}
+
+sub Check_restricted_coords {
+	my ($contigIntervals, @coordinates) = @_;
+
+	# check whether any of the submitted coordinates falls within a restricted interval on this contig
+	my $isRestricted = 0;
+	return($isRestricted) if (not defined $contigIntervals);
+	foreach my $interval (@{$contigIntervals}) {
+		my ($restrictedBegin, $restrictedEnd) = @{$interval};
+		foreach my $coordinate (@coordinates) {
+			if (($coordinate >= $restrictedBegin) && ($coordinate <= $restrictedEnd)) {
+				$isRestricted = 1;
+				last;
+			}
+		}
+		last if ($isRestricted == 1);
+	}
+	return($isRestricted);
 }
 
 sub Parse_repeat_GFF {
@@ -2367,12 +2382,10 @@ sub Parse_repeat_GFF {
 			chomp $line;
 			my ($contigID, $annotator, $featureType, $begin, $end) = split("\t", $line);
 			next if (($end - $begin) < $MINREPEAT);
-			foreach my $position ($begin .. $end) {
-				$repeats{$contigID}{$position} = 1;
-			}
+			push @{$repeats{$contigID}}, [$begin, $end];
 		}
 	}
-	return(\%repeats);	
+	return(\%repeats);
 }
 
 sub Parse_tagged_regions_from_empty {
