@@ -33,7 +33,7 @@ Required, with defaults:
                          (default: 0.8)
 -S, --support     FLT    min fraction of linked pairs between two groups for
                          them to be merged, if --method average (0-1].
-                         (default: 0.75)
+                         (default: 0.5)
 
 Required, with defaults, if --method mcl:
 -I, --infl        FLT    inflation parameter.
@@ -743,7 +743,7 @@ sub Opts_check {
 		usage("\nError: --cov must be between 0 and 1\n");
 	}
 	if (not defined $opts->{'support'}) {
-		$opts->{'support'} = 0.75;
+		$opts->{'support'} = 0.5;
 	} elsif (($opts->{'support'} <= 0) || ($opts->{'support'} > 1)) {
 		usage("\nError: --support must be greater than 0 and at most 1\n");
 	}

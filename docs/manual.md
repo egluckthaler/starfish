@@ -608,7 +608,7 @@ Required, with defaults:
                          (default: 0.8)
 -S, --support     FLT    min fraction of linked pairs between two groups for
                          them to be merged, if --method average (0-1].
-                         (default: 0.75)
+                         (default: 0.5)
 
 Required, with defaults, if --method mcl:
 -I, --infl        FLT    inflation parameter.
@@ -640,7 +640,7 @@ By default, groups are formed by average linkage: each element starts in a group
 
 Haplotypes are near identical copies of the same element. When grouping cargotypes, elements that share at least ```--happid``` identity across at least ```--hapcov``` of both sequences are first collapsed into a single haplotype, represented by its longest element, so that lineages sampled many times over do not outweigh lineages sampled once. All members of a haplotype are placed in the same cargotype, and haplotypes are listed in the ```.haplotypes.txt``` file. Use ```--nohap``` to turn this off. Haplotypes are not collapsed when grouping subfamilies.
 
-Each run writes quality control files that make edge cases visible. The ```.group_qc.tsv``` file reports, for each group, the fraction of its pairs that are linked, the min and median identity and coverage of its pairs, the number of non-transitive triplets (A linked to B and B linked to C, but A not linked to C), and the number of bridge elements, whose removal would split the group's links into pieces. The ```.element_qc.tsv``` file reports, for each element, the fraction of its own group it is linked to, the other group it is most linked to, and flags elements that are 'weak' (linked to less than ```--support``` of its own group), 'ambiguous' (linked to another group almost as well as to its own), 'bridge' elements, and 'singleton's. Output files are named after ```--sim``` (without .pairs.tsv), followed by ```S<support>``` for average linkage or ```I<infl>``` for mcl, e.g., ```macpha6.cargotype.S0.75.mcl```.
+Each run writes quality control files that make edge cases visible. The ```.group_qc.tsv``` file reports, for each group, the fraction of its pairs that are linked, the min and median identity and coverage of its pairs, the number of non-transitive triplets (A linked to B and B linked to C, but A not linked to C), and the number of bridge elements, whose removal would split the group's links into pieces. The ```.element_qc.tsv``` file reports, for each element, the fraction of its own group it is linked to, the other group it is most linked to, and flags elements that are 'weak' (linked to less than ```--support``` of its own group), 'ambiguous' (linked to another group almost as well as to its own), 'bridge' elements, and 'singleton's. Output files are named after ```--sim``` (without .pairs.tsv), followed by ```S<support>``` for average linkage or ```I<infl>``` for mcl, e.g., ```macpha6.cargotype.S0.5.mcl```.
 
 ## ```extend```
 ```
