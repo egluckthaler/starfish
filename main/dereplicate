@@ -1414,6 +1414,13 @@ sub Parse_candidate_matches {
 	my %ome2candidates;
 	# in case of duplicate OGs in query: avoid checking the same query OG twice
 	my %examinedQueryOGs;
+	
+	# look up each query OG instead of scanning the query array once per neighboring OG
+	# structured: {OG} = 1
+	my %queryOGset;
+	foreach my $queryOG (@{$queryOGs}) {
+		$queryOGset{$queryOG} = 1;
+	}
 
 	foreach my $queryOG1 (@{$queryOGs}) {
 		
@@ -1437,12 +1444,9 @@ sub Parse_candidate_matches {
 				my %examinedOGs;
 				foreach my $upstreamOG (@upstreamOGs) {
 					next if (exists $examinedOGs{$upstreamOG});
-					foreach my $queryOG2 (@{$queryOGs}) {
-						next if (exists $examinedOGs{$queryOG2});
-						if ($queryOG2 eq $upstreamOG) {
-							$ome2candidates{$geneOmeID}{$elementID}{$geneID}{'up'}++;
-							$examinedOGs{$queryOG2} = 1;
-						}
+					if (exists $queryOGset{$upstreamOG}) {
+						$ome2candidates{$geneOmeID}{$elementID}{$geneID}{'up'}++;
+						$examinedOGs{$upstreamOG} = 1;
 					}
 				}
 			}
@@ -1455,12 +1459,9 @@ sub Parse_candidate_matches {
 				my %examinedOGs;
 				foreach my $downstreamOG (@downstreamOGs) {
 					next if (exists $examinedOGs{$downstreamOG});
-					foreach my $queryOG2 (@{$queryOGs}) {
-						next if (exists $examinedOGs{$queryOG2});
-						if ($queryOG2 eq $downstreamOG) {
-							$ome2candidates{$geneOmeID}{$elementID}{$geneID}{'down'}++;
-							$examinedOGs{$queryOG2} = 1;
-						}
+					if (exists $queryOGset{$downstreamOG}) {
+						$ome2candidates{$geneOmeID}{$elementID}{$geneID}{'down'}++;
+						$examinedOGs{$downstreamOG} = 1;
 					}
 				}
 			}
