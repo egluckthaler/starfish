@@ -53,8 +53,6 @@ Additional commands:
                       similarities between elements.
    format             format fasta and gff files (assumes genomeIDs assigned).
    format-ncbi        format ncbi assemblies and assign genomeIDs.
-   dereplicate-hood   situate neighborhoods in genomic regions using
-                      flanking orthologs.
    version            print starfish version
 
 To learn more about a command, type starfish <command> -h
@@ -175,9 +173,11 @@ main: {
 		print "[$datestring] executing command: starfish augment $ARGS\n";
 		exit run_command("perl -I $starfishLIB $starfishDIR/main/augment $ARGS");
 	}  elsif ($COMMAND eq 'dereplicate-hood') {
-		usage("\n[$datestring] error: the \'dereplicate-hood\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/dereplicate-hood");
-		print "[$datestring] executing command: starfish dereplicate-hood $ARGS\n";
-		exit run_command("perl -I $starfishLIB $starfishDIR/main/dereplicate-hood $ARGS");
+		# dereplicate-hood was retired in v2.0.0 because it duplicated starfish dereplicate
+		# main/dereplicate-hood is kept in the repository in case it is brought back
+		print STDERR "[$datestring] error: starfish dereplicate-hood was retired in v2.0.0 because it duplicated starfish dereplicate.\n";
+		print STDERR "Use starfish dereplicate instead.\n";
+		exit 1;
 	} 
 }
 

@@ -830,66 +830,8 @@ Formatted files are printed to the directory where their unformatted parent file
 an example of an ncbi genome report file can be found here: ```ftp:\/\/ftp.ncbi.nlm.nih.gov\/genomes\/GENOME_REPORTS```
 
 ## ```dereplicate-hood```
-```
-usage: starfish dereplicate-hood [args]
 
-situate neighborhoods in genomic regions using flanking orthologs.
-
-Required:
--b, --bed           FILE   BED file of neighborhoods of interest.
-                           (output by starfish sketch)
--O, --orthologs     FILE   MCL-formatted group file of all genes in all genomes.
--g, --gff           FILE   2 column tsv: genomeID, path to GFF.
--x, --prefix        STR    prefix for naming all output files.
--o, --outdir        DIR    output directory.
-
-Required, with defaults:
--s, --separator     STR    character separating genomeID from featureID.
-                           (default: '_')
--n, --nameField     STR    GFF attribute field where features are named.
-                           (default: 'Name=')
---targetFeat        STR    feature to parse from GFF file
-                           (default: mRNA)
--f, --flanking      INT    number of flanking OGs up- and downstream of
-                           neighborhoods for determining region homology.
-                           (default: 6)
--M, --mismatching   INT    max number of OG mismatches when grouping into regions.
-                           (default: 1)
--d, --distance      INT    max length of up- and downstream sequence to search for
-                           flanking OGs.
-                           (in bp; default: 600000)
---emptyconstant     FLT    multiplier controlling max length of empty haplotypes
-                           at a region with respect to ref neighborhood.
-                           (default: 2.0)
---fragconstant      FLT    multiplier controlling max length of fragmented
-                           haplotypes at a region with respect to ref neighborhood.
-                           (default: 2.0)
---minrepeat         INT    min length of repeats to parse from --repeats.
-                           (default: 250)
---mergecount        FLT    min fraction of haplotypes that must overlap between
-                           2 regions to merge them.
-                           (default: 0.5)
---mergelength       FLT    min fraction of bp overlap between two haplotypes to
-                           consider them overlapping.
-                           (default: 0.25)
-
-Optional:
---groups            FILE   MCL-formatted group file with neighborhood IDs.
---repeats           FILE   2 column tsv: genome code, path to repeat GFF.
-                           (repeats will be ignored when comparing flanks)
---maxfrag                  consider any empty haplotype with at least 
-                           1 neighborhood-associated OG as fragmented.
---restrict                 do not use neighborhood-associated OGs for
-                           determining region homology.
--h, --help                 print more details and exit.
-```
-
-This command is a derivative of ```starfish dereplicate``` that is adapted for any generic 
-neighbourhood of interest. It takes a set of neighbourhoods and finds the corresponding
-homologous regions that lack that neighbourhood among the provided genomes \(i.e., empty
-haplotypes\). See the ```dereplicate``` command for more details.
-
-# Visualization commands
+This command was retired in v2.0.0 because it duplicated ```starfish dereplicate```. Use ```starfish dereplicate``` instead. ```main/dereplicate-hood``` is kept in the repository in case it is brought back.
 
 ## ```pair-viz```
 ```
