@@ -474,7 +474,7 @@ Optional:
 -h, --help                 print more details and exit.
 ```
 
-This command facilitates pairwise k-mer comparisons between captain sequences using ```sourmash noabund```. Comparisons can either be based on nucleotide or predicted amino acid sequences. ```--mode element```, which compared whole elements by k-mers to define haplotypes, was removed in v2.0: use ```starfish cargotype``` to compare the cargo of elements instead. All possible comparisons will be printed out, even those with 0% similarity. Providing a ```--restrict``` file will restrict comparisons to only those regionIDs listed together on the same line
+As of v2.0, ```sim``` is no longer listed in ```starfish```'s usage, because captains are now classified with ```starfish family``` and ```starfish subfamily```; it still runs when called directly. This command facilitates pairwise k-mer comparisons between captain sequences using ```sourmash noabund```. Comparisons can either be based on nucleotide or predicted amino acid sequences. ```--mode element```, which compared whole elements by k-mers to define haplotypes, was removed in v2.0: use ```starfish cargotype``` to compare the cargo of elements instead. All possible comparisons will be printed out, even those with 0% similarity. Providing a ```--restrict``` file will restrict comparisons to only those regionIDs listed together on the same line
 
 ## ```subfamily```
 ```

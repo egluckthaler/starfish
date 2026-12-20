@@ -40,8 +40,7 @@ Additional commands:
    locus-viz          execute element\/region alignments with nucmer and
                       generate synteny schematics with gggenomes.
    genome-viz         visualize elements and sites in a genome with circos.
-   sim                calculate k-mer similarity between captains.
-   group              group captains or elements into families based on k-mers.
+   group              group elements into subfamilies or cargotypes.
    family             assign captains to families by phylogenetic placement.
    subfamily          calculate pairwise similarity between the mobilisation
                       components of elements, for subfamily designation.
@@ -110,6 +109,8 @@ main: {
 		print "[$datestring] executing command: starfish summarize $ARGS\n";
 		exit run_command("perl -I $starfishLIB $starfishDIR/main/summarize $ARGS");
 	} elsif ($COMMAND eq 'sim') {
+		# sim is hidden from the usage list as of v2.0: captains are now classified with family and subfamily
+		# it still runs for anyone who calls it directly
 		usage("\n[$datestring] error: the \'sim\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/sim");
 		print "[$datestring] executing command: starfish sim $ARGS\n";
 		exit run_command("perl -I $starfishLIB $starfishDIR/main/sim $ARGS");

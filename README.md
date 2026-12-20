@@ -19,6 +19,8 @@
 
 The ```starfish``` workflow is organized into three main modules: Gene Finder, Element Finder, and Region Finder. Each has dedicated commands that are typically run sequentially. Auxiliary commands that provide additional utilities and generate visualizations are also available through the commandline. Several useful stand-alone scripts are located in the `aux/` directory. 
 
+```starfish``` classifies elements at three levels. `starfish family` assigns captains to families by placing them on the reference captain phylogeny. `starfish subfamily`, followed by `starfish group`, compares parts of the mobilisation components of elements within each family, then clusters elements sharing ≥80% nucleotide identity over ≥80% of the longer sequence into subfamilies. `starfish cargotype`, followed by `starfish group`, compares full-length cargo sequences among elements within each subfamily, then clusters elements sharing ≥80% nucleotide identity over ≥80% of the longer sequence into cargotypes. See the [manual](docs/manual.md) for details.
+
 <img
   src="/assets/starfishWorkflow_v1.1.png"
   style="display: center; margin: 0 auto; max-width: 400px">
@@ -61,8 +63,9 @@ Many ```starfish``` commands have dependencies that are stand-alone programs in 
 |`insert`, `extend`| `blastn`, `mummer4` | [Camacho et al. 2009](https://pubmed.ncbi.nlm.nih.gov/20003500/), [Marcais et al 2018](https://pubmed.ncbi.nlm.nih.gov/29373581/) |
 |`coverage`| `strobealign`, `minimap2`, `samtools`, `bedtools` | [Sahlin 2022](https://doi.org/10.1186/s13059-022-02831-7), [Li 2018](https://pubmed.ncbi.nlm.nih.gov/29750242/), [Danecek et al. 2021](https://pmc.ncbi.nlm.nih.gov/articles/PMC7931819/), [Quinlan and Hall 2010](https://pubmed.ncbi.nlm.nih.gov/20110278/) |
 |`family`| `epa-ng`, `gappa`, `mafft` | [Barbera et al. 2019](https://pmc.ncbi.nlm.nih.gov/articles/PMC6368480/), [Czech et al. 2020](https://pmc.ncbi.nlm.nih.gov/articles/PMC7214027/), [Katoh and Standley](https://pubmed.ncbi.nlm.nih.gov/23329690/) |
-|`sim`| `sourmash` | [Pierce et al 2019](https://pubmed.ncbi.nlm.nih.gov/31508216/) |
-|`group`| `mcl` | [Enright et al. 2002](https://pubmed.ncbi.nlm.nih.gov/11917018/) |
+|`subfamily`| `blastn` | [Camacho et al. 2009](https://pubmed.ncbi.nlm.nih.gov/20003500/) |
+|`cargotype`| `mummer4` | [Marcais et al 2018](https://pubmed.ncbi.nlm.nih.gov/29373581/) |
+|`group`| `mcl` (`--method mcl` only) | [Enright et al. 2002](https://pubmed.ncbi.nlm.nih.gov/11917018/) |
 |`*-viz`|`circos`, `gggenomes`, `mummer4`, <br />`mafft`, `minimap2`| [Krzywinski et al. 2009](https://pubmed.ncbi.nlm.nih.gov/19541911/), [Hackl and Ankenbrand 2022](https://thackl.github.io/gggenomes/authors.html), [Marcais et al 2018](https://pubmed.ncbi.nlm.nih.gov/29373581/), <br />[Katoh and Standley](https://pubmed.ncbi.nlm.nih.gov/23329690/), [Li 2018](https://pubmed.ncbi.nlm.nih.gov/29750242/)|
 
 ```starfish``` is an open source tool available under the GNU Affero General Public License version 3.0 or greater. This work was supported by funding from the European Union’s Horizon 2020 research and innovation programme under the Marie Skłodowska-Curie grant agreement (grant number 890630).
