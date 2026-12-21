@@ -39,6 +39,11 @@ Required, with defaults:
 --hsp               INT    min length in bp of a local alignment for it to
                            count towards identity and coverage.
                            (default: 100)
+--minrepeat         INT    min length of repeats to parse from --repeats.
+                           (default: 250)
+--minunmasked       FLT    min fraction of a cargo that must be left unmasked
+                           for that element to be compared.
+                           (default: 0.5)
 --nucmeropts        STR    options to pass to nucmer.
                            (default: '--maxmatch --minmatch 15 --mincluster 40
                            --breaklen 500')
@@ -46,6 +51,8 @@ Required, with defaults:
                            (default: 1)
 
 Optional:
+-r, --repeats       FILE   2 column tsv: genome code, path to repeat GFF.
+                           (repeats will be masked before aligning cargo)
 -t, --tempdir       DIR    directory for writing temporary files.
                            (default: --outdir)
 -h, --help                 print more details and exit.
@@ -78,12 +85,29 @@ are compared separately, as elements in their own right. the IDs of nested
 elements and the number of masked bases are reported for each element in the
 .elements.tsv file.
 
-all cargo sequences in a group are aligned against each other with nucmer. for
-each pair of elements, local alignments with >= --pid identity and >= --hsp bp
-are accepted greedily, best first (length x identity), skipping any that overlap
-an accepted alignment in either sequence, so that no base is counted twice.
-identity is the mean identity of the accepted alignments, weighted by their
-length, and coverage is the fraction of each cargo's unmasked bases they cover.
+repeats: smaller repeats and transposable elements inflate the similarity
+between the cargo of two elements that otherwise have nothing in common. if a
+--repeats file is provided, every annotated repeat of at least --minrepeat bp
+that overlaps a cargo is masked with Ns in the same way as a nested element,
+and is likewise excluded from both length and coverage. an element whose
+unmasked cargo falls below --minunmasked of its cargo length is not compared,
+and is reported with status 'failed' and reason 'cargo_mostly_masked', because
+coverage measured on the small remainder is unreliable. use --minunmasked 0 to
+compare them anyway. masking is per element, so a repeat annotated in one
+element but missed in its partner costs the partner that stretch of coverage,
+while a repeat masked in both costs neither. starfish subfamily deliberately has no equivalent option:
+its regions are the termini, which are themselves repeat-like and are often
+annotated as repeats, so masking them would remove the signal that subfamilies
+are defined on.
+
+all cargo sequences in a group are aligned against each other with nucmer,
+keeping local alignments of at least --pid identity and --hsp bp. coverage is
+the fraction of each cargo's unmasked bases covered by the union of those
+alignments, so a stretch of cargo that matches more than one place in the other
+element counts once, and only once. identity is taken per base: each covered
+base takes the identity of the best alignment covering it, and the mean is
+weighted across the covered bases of both elements. alignments on both strands
+are considered, so an inverted stretch of cargo still counts.
 
 output files:
 <prefix>.cargotype.pairs.tsv     every pair of compared elements within a group,
@@ -95,8 +119,12 @@ output files:
                                  coverage are fractions between 0 and 1.
 <prefix>.cargotype.elements.tsv  every element with a captain, with its
                                  status ('compared' or 'failed'), the reason
-                                 it failed, cargo length, masked bases and
-                                 nested elements.
+                                 it failed, cargo length, masked bases in
+                                 total and split by cause, and nested
+                                 elements. maskedLength counts every N in the
+                                 cargo, so it also includes assembly gaps and
+                                 can exceed nestedMaskedLength plus
+                                 repeatMaskedLength.
 
 cargotypes are groups of elements within a subfamily that share >= 80%
 nucleotide identity across local alignments totalling >= 80% coverage of
@@ -121,6 +149,9 @@ main: {
 		'minlength=i',
 		'pid=i',
 		'hsp=i',
+		'repeats|r=s',
+		'minrepeat=i',
+		'minunmasked=f',
 		'nucmeropts=s',
 		'threads|T=i',
 		'tempdir|t=s',
@@ -135,7 +166,9 @@ main: {
 --minlength   $opts{'minlength'}
 --pid         $opts{'pid'}
 --hsp         $opts{'hsp'}
+--minunmasked $opts{'minunmasked'}
 nucmer        $opts{'nucmeropts'}\n";
+	print "--repeats     $opts{'repeats'} (--minrepeat $opts{'minrepeat'})\n" if (defined $opts{'repeats'});
 
 	#######################################
 	#### FORMAT CHECK AND READ IN DATA ####
@@ -166,15 +199,27 @@ nucmer        $opts{'nucmeropts'}\n";
 		$datestring = localtime();
 		print "[$datestring] found $unitCount elements with captains in $opts{'bed'}\n";
 
+		# Parse repeat coordinates, if provided, so that repeats can be masked in each cargo
+		# only contigs that carry an element are stored, because repeat GFFs are often very large
+		# structured: {contigID} = [[begin, end], ..]
+		my ($repeatCoords, $repeatCount) = ({}, 0);
+		if (defined $opts{'repeats'}) {
+			my ($ome2repeatGFF) = dim_1_hash($opts{'repeats'}, "\t", "0:1");
+			($repeatCoords, $repeatCount) = Parse_repeat_GFF($ome2repeatGFF, $opts{'minrepeat'}, $unitCoords);
+			$datestring = localtime();
+			print "[$datestring] parsed $repeatCount repeats of at least $opts{'minrepeat'} bp from ".scalar(keys %{$ome2repeatGFF})." GFF files\n";
+		}
+
 	##############################
 	#### PARSE CARGO SEQUENCE ####
 	##############################
 
 		$datestring = localtime();
-		print "[$datestring] parsing the cargo of each element and masking nested elements..\n";
+		my $maskingMessage = (defined $opts{'repeats'}) ? 'masking nested elements and repeats' : 'masking nested elements';
+		print "[$datestring] parsing the cargo of each element and $maskingMessage..\n";
 
-		# structured: {elementID} = [captainID, groupID, status, reason, elementLength, sequence, maskedLength, nestedString]
-		my ($element2cargo) = Parse_cargo_sequence($unitCoords, $starshipFeatures, $id2sequence, $id2group, $opts{'minlength'});
+		# structured: {elementID} = [captainID, groupID, status, reason, elementLength, sequence, cargoLength, maskedLength, nestedMaskedLength, repeatMaskedLength, nestedString]
+		my ($element2cargo) = Parse_cargo_sequence($unitCoords, $starshipFeatures, $id2sequence, $id2group, $repeatCoords, $opts{'minlength'}, $opts{'minunmasked'});
 
 		# count up what we have to compare, by group
 		# structured: {groupID}{elementID} = sequence
@@ -187,6 +232,20 @@ nucmer        $opts{'nucmeropts'}\n";
 		foreach my $status (nsort keys %statusCount) {
 			$datestring = localtime();
 			print "[$datestring] $statusCount{$status} elements with status '$status'\n";
+		}
+
+		# report how much of each cargo was masked, so that over-masking is visible in the log
+		if (defined $opts{'repeats'}) {
+			my @maskedFractions;
+			foreach my $elementID (keys %{$element2cargo}) {
+				my ($cargoLength, $maskedLength) = @{$element2cargo->{$elementID}}[6,7];
+				push @maskedFractions, $maskedLength / $cargoLength if ($cargoLength > 0);
+			}
+			if (scalar @maskedFractions > 0) {
+				my @sorted = sort {$a <=> $b} @maskedFractions;
+				$datestring = localtime();
+				printf("[%s] median %.3f of cargo masked per element\n", $datestring, $sorted[int(scalar(@sorted) / 2)]);
+			}
 		}
 		my $comparableCount = (defined $statusCount{'compared'}) ? $statusCount{'compared'} : 0;
 		if ($comparableCount == 0) {
@@ -226,7 +285,7 @@ nucmer        $opts{'nucmeropts'}\n";
 }
 
 sub Parse_cargo_sequence {
-	my ($unitCoords, $starshipFeatures, $id2sequence, $id2group, $MINLENGTH) = @_;
+	my ($unitCoords, $starshipFeatures, $id2sequence, $id2group, $repeatCoords, $MINLENGTH, $MINUNMASKED) = @_;
 	my %element2cargo;
 
 	foreach my $contigID (keys %{$unitCoords}) {
@@ -260,7 +319,8 @@ sub Parse_cargo_sequence {
 					$groupID = $id2group->{$captainID};
 				}
 
-				my ($status, $reason, $sequence, $maskedLength, $nestedString) = ('failed', '.', undef, 0, '.');
+				my ($status, $reason, $sequence, $nestedString) = ('failed', '.', undef, '.');
+				my ($cargoLength, $maskedLength, $nestedMaskedLength, $repeatMaskedLength) = (0, 0, 0, 0);
 				if (not exists $id2sequence->{$contigID}) {
 					$reason = 'no_contig_sequence';
 				} elsif ($groupID eq 'unassigned') {
@@ -288,6 +348,11 @@ sub Parse_cargo_sequence {
 						$reason = 'no_cargo';
 					} else {
 						$sequence = substr($id2sequence->{$contigID}, $begin - 1, $end - $begin + 1);
+						$cargoLength = length($sequence);
+
+						# any N already in the assembly is counted apart from the Ns we add,
+						# so that masked bases are attributed to the right cause
+						my $assemblyGapLength = ($sequence =~ tr/Nn//);
 
 						# mask any element that lies entirely within this element's cargo
 						my @nestedIDs;
@@ -299,20 +364,37 @@ sub Parse_cargo_sequence {
 							substr($sequence, $otherBegin - $begin, $otherEnd - $otherBegin + 1) = 'N' x ($otherEnd - $otherBegin + 1);
 						}
 						$nestedString = join(",", nsort @nestedIDs) if (scalar @nestedIDs > 0);
+						$nestedMaskedLength = ($sequence =~ tr/Nn//) - $assemblyGapLength;
+
+						# mask any annotated repeat that overlaps this element's cargo, clipped to the cargo
+						if (exists $repeatCoords->{$contigID}) {
+							foreach my $interval (@{$repeatCoords->{$contigID}}) {
+								my ($repeatBegin, $repeatEnd) = @{$interval};
+								next if (($repeatEnd < $begin) || ($repeatBegin > $end));
+								my $maskBegin = ($repeatBegin < $begin) ? $begin : $repeatBegin;
+								my $maskEnd = ($repeatEnd > $end) ? $end : $repeatEnd;
+								substr($sequence, $maskBegin - $begin, $maskEnd - $maskBegin + 1) = 'N' x ($maskEnd - $maskBegin + 1);
+							}
+						}
 						$maskedLength = ($sequence =~ tr/Nn//);
+						$repeatMaskedLength = $maskedLength - $nestedMaskedLength - $assemblyGapLength;
 
 						# orient 5' to 3' with respect to the captain
 						$sequence = Reverse_complement($sequence, $elementID) if ($strand eq '-');
 
-						if (length($sequence) - $maskedLength == 0) {
+						my $unmaskedLength = $cargoLength - $maskedLength;
+						if ($unmaskedLength == 0) {
 							$reason = 'cargo_fully_masked';
+							$sequence = undef;
+						} elsif (($unmaskedLength / $cargoLength) < $MINUNMASKED) {
+							$reason = 'cargo_mostly_masked';
 							$sequence = undef;
 						} else {
 							$status = 'compared';
 						}
 					}
 				}
-				push @{$element2cargo{$elementID}}, $captainID, $groupID, $status, $reason, $elementLength, $sequence, $maskedLength, $nestedString;
+				push @{$element2cargo{$elementID}}, $captainID, $groupID, $status, $reason, $elementLength, $sequence, $cargoLength, $maskedLength, $nestedMaskedLength, $repeatMaskedLength, $nestedString;
 			}
 		}
 	}
@@ -479,14 +561,44 @@ sub Unmasked_length {
 	return(length($sequence) - $masked);
 }
 
+sub Parse_repeat_GFF {
+	my ($ome2gffFile, $MINREPEAT, $unitCoords) = @_;
+	my (%repeats, $repeatCount);
+	$repeatCount = 0;
+
+	# as in starfish dereplicate, the genome code is not used to look anything up:
+	# intervals are keyed by contigID, which already carries its ome prefix
+	foreach my $ome (nsort keys %{$ome2gffFile}) {
+		open (my $IN, '<', $ome2gffFile->{$ome}) or die("Error: can't open $ome2gffFile->{$ome} for reading\n");
+		while (my $line = <$IN>) {
+			next if ($line =~ m/^#/);
+			chomp $line;
+			my ($contigID, $annotator, $featureType, $begin, $end) = split("\t", $line);
+			next if (!defined $end);
+
+			# only contigs with an element are stored, because repeat GFFs are often very large
+			next if (!exists $unitCoords->{$contigID});
+			next if (($end - $begin + 1) < $MINREPEAT);
+			push @{$repeats{$contigID}}, [$begin, $end];
+			$repeatCount++;
+		}
+		close($IN);
+	}
+	return(\%repeats, $repeatCount);
+}
+
 sub Print_element_file {
 	my ($element2cargo, $outfile) = @_;
-	my ($OUT) = Open_FH($outfile, "#elementID\tcaptainID\tgroupID\tstatus\treason\telementLength\tcargoLength\tmaskedLength\tnestedElements\n");
+	my ($OUT) = Open_FH($outfile, "#elementID\tcaptainID\tgroupID\tstatus\treason\telementLength\tcargoLength\tmaskedLength\tnestedMaskedLength\trepeatMaskedLength\tnestedElements\n");
+
+	# an element that failed after its cargo was retrieved still reports its lengths,
+	# because those are what explain a 'cargo_mostly_masked' or 'cargo_fully_masked' failure
 	foreach my $elementID (nsort keys %{$element2cargo}) {
-		my ($captainID, $groupID, $status, $reason, $elementLength, $sequence, $maskedLength, $nestedString) = @{$element2cargo->{$elementID}};
-		my $cargoLength = (defined $sequence) ? length($sequence) : '.';
-		$maskedLength = '.' if (not defined $sequence);
-		print $OUT "$elementID\t$captainID\t$groupID\t$status\t$reason\t$elementLength\t$cargoLength\t$maskedLength\t$nestedString\n";
+		my ($captainID, $groupID, $status, $reason, $elementLength, $sequence, $cargoLength, $maskedLength, $nestedMaskedLength, $repeatMaskedLength, $nestedString) = @{$element2cargo->{$elementID}};
+		if ($cargoLength == 0) {
+			($cargoLength, $maskedLength, $nestedMaskedLength, $repeatMaskedLength) = ('.', '.', '.', '.');
+		}
+		print $OUT "$elementID\t$captainID\t$groupID\t$status\t$reason\t$elementLength\t$cargoLength\t$maskedLength\t$nestedMaskedLength\t$repeatMaskedLength\t$nestedString\n";
 	}
 }
 
@@ -547,6 +659,17 @@ sub Opts_check {
 		$opts->{'hsp'} = 100;
 	} elsif ($opts->{'hsp'} < 1) {
 		usage("\nError: --hsp must be a positive integer\n");
+	}
+	usage("\nError: the file provided to --repeats does not exist\n") if ((defined $opts->{'repeats'}) && (! -f $opts->{'repeats'}));
+	if (not defined $opts->{'minrepeat'}) {
+		$opts->{'minrepeat'} = 250;
+	} elsif ($opts->{'minrepeat'} < 1) {
+		usage("\nError: --minrepeat must be a positive integer\n");
+	}
+	if (not defined $opts->{'minunmasked'}) {
+		$opts->{'minunmasked'} = 0.5;
+	} elsif (($opts->{'minunmasked'} < 0) || ($opts->{'minunmasked'} > 1)) {
+		usage("\nError: --minunmasked must be between 0 and 1\n");
 	}
 	$opts->{'nucmeropts'} = '--maxmatch --minmatch 15 --mincluster 40 --breaklen 500' if (not defined $opts->{'nucmeropts'});
 	$opts->{'threads'} = 1 if (not defined $opts->{'threads'});

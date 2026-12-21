@@ -567,6 +567,11 @@ Required, with defaults:
 --hsp               INT    min length in bp of a local alignment for it to
                            count towards identity and coverage.
                            (default: 100)
+--minrepeat         INT    min length of repeats to parse from --repeats.
+                           (default: 250)
+--minunmasked       FLT    min fraction of a cargo that must be left unmasked
+                           for that element to be compared.
+                           (default: 0.5)
 --nucmeropts        STR    options to pass to nucmer.
                            (default: '--maxmatch --minmatch 15 --mincluster 40
                            --breaklen 500')
@@ -574,6 +579,8 @@ Required, with defaults:
                            (default: 1)
 
 Optional:
+-r, --repeats       FILE   2 column tsv: genome code, path to repeat GFF.
+                           (repeats will be masked before aligning cargo)
 -t, --tempdir       DIR    directory for writing temporary files.
                            (default: --outdir)
 -h, --help                 print more details and exit.
@@ -583,9 +590,15 @@ Cargotypes are groups of full length elements within a subfamily that share exte
 
 The cargo of an element is all DNA between the captain stop codon and the 3' terminus of the element, oriented 5' to 3' with respect to the captain so that elements on either strand are directly comparable. The 3' terminus is not trimmed. Only full length elements, i.e., elements with boundaries beyond their captain and at least ```--minlength``` bp long, are compared.
 
-Elements are only ever compared with other elements of the same group, as given by ```--group```. Providing subfamilyIDs (recommended) compares elements within subfamilies; providing familyIDs compares elements within families. All elements with a captain are reported in the ```.elements.tsv``` file, including those that were not compared, so that no element is silently dropped: elements whose cargo could not be compared are labeled 'failed', with the reason (e.g., 'no_group', 'no_element_boundaries', 'element_shorter_than_minlength').
+Elements are only ever compared with other elements of the same group, as given by ```--group```. Providing subfamilyIDs (recommended) compares elements within subfamilies; providing familyIDs compares elements within families. All elements with a captain are reported in the ```.elements.tsv``` file, including those that were not compared, so that no element is silently dropped: elements whose cargo could not be compared are labeled 'failed', with the reason (e.g., 'no_group', 'no_element_boundaries', 'element_shorter_than_minlength', 'cargo_mostly_masked').
 
 **Nested elements.** Any element whose coordinates lie entirely within the cargo of another element is masked with Ns in that element's cargo, and masked bases are excluded from both its cargo length and its coverage. An element that carries a nested element is therefore compared on its own cargo only, and will be placed in the same cargotype as an otherwise identical element that lacks the nested element. Nested elements are compared separately, as elements in their own right. The IDs of the nested elements in each element's cargo and the number of masked bases are reported in the ```.elements.tsv``` file, so that elements of the same cargotype that differ by a nested insertion can still be told apart.
+
+**Repeats and transposable elements.** Smaller repeats and transposable elements inflate the similarity between the cargo of two elements that otherwise have nothing in common, and an element that has picked up extra repeat copies looks less similar to its twin than it is. Supply ```--repeats```, a 2 column tsv of genome code and path to a repeat GFF (the same file ```starfish dereplicate``` takes), and every annotated repeat of at least ```--minrepeat``` bp that overlaps a cargo is masked with Ns exactly as a nested element is, and is likewise excluded from both cargo length and coverage. Every feature line of the GFF is used regardless of its type, and only contigs that carry an element are read. The ```.elements.tsv``` file reports ```maskedLength``` alongside ```nestedMaskedLength``` and ```repeatMaskedLength```, so the two causes can be told apart; ```maskedLength``` counts every N in the cargo, so it also includes assembly gaps and can exceed the other two added together.
+
+Masking is per element, so the repeat annotation should be as complete for one genome as for another. If a repeat is annotated in one element and missed in its partner, the masked copy cannot align, and the partner loses that stretch from its coverage even though its own sequence is intact. Symmetric annotation costs nothing: when both copies are masked, both numerator and denominator shrink together and the pair's coverage is unchanged.
+
+Masking too hard is its own hazard: coverage measured on the small unmasked remainder of a cargo that is mostly repeat is unreliable, and can place two elements in the same cargotype on the strength of a few shared genes. An element whose unmasked cargo falls below ```--minunmasked``` (default 0.5) of its cargo length is therefore not compared, and is reported as 'failed' with reason 'cargo_mostly_masked'. Use ```--minunmasked 0``` to compare them anyway. ```starfish subfamily``` deliberately has no equivalent option: its regions are the termini, which are themselves repeat-like and are frequently annotated as repeats, so masking them would remove the very signal that subfamilies are defined on.
 
 All cargo sequences of a group are aligned against each other with ```nucmer``` (by default ```--maxmatch --minmatch 15 --mincluster 40 --breaklen 500```, so that identical or repeated cargo is not missed and diverged stretches are still seeded), keeping local alignments of at least ```--pid``` identity and ```--hsp``` bp. Coverage is the fraction of each cargo's unmasked bases covered by the union of those alignments, so a stretch of cargo that matches more than one place in the other element counts once, and only once. Identity is taken per base: each covered base takes the identity of the best alignment covering it, and the mean is weighted across the covered bases of both elements. Alignments on both strands are considered, so an inverted stretch of cargo still counts. Pairwise measurements are written to a ```.pairs.tsv``` file, for every pair of elements in the same group, including pairs with no alignment, for ```starfish group``` to cluster. ```starfish group``` links a pair only if the longer of the two cargos is covered, so that a short cargo contained within a long one does not link to it. Every element is also compared with itself, so an element with no similarity to any other element is still grouped, as a cargotype of its own.
 
