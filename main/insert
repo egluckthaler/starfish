@@ -16,7 +16,8 @@ my $minDR = 4;
 my $maxDR = 40;
 my $maxEmpty = 2000; 
 my $maxStarshipLengthFlag = 800000;
-my $minStarshipLengthFlag = 15000;
+my $minStarshipLengthFlag = 6000;
+my $maxCaptainDistanceFlag = 3000;
 my $maxFlankLength = 100000;
 
 sub usage {
@@ -45,7 +46,7 @@ Required, with defaults:
 --downstream        I-I    bp range to search downstream of hits to upstreams.
                            (default: 0-5000)
 --length            I-I    min-max insertion length.
-                           (default: 15000-800000)
+                           (default: 6000-800000)
 --pid               INT    min perc identity of alignments in blastn and nucmer.
                            (default: 90)
 --hsp               INT    min alignment length for blastn and nucmer.
@@ -126,6 +127,7 @@ maxDR                  $maxDR
 maxEmptySiteLength     $maxEmpty
 maxElementLengthFlag   $maxStarshipLengthFlag
 minElementLengthFlag   $minStarshipLengthFlag
+maxCaptainDistanceFlag $maxCaptainDistanceFlag
 maxInsertCoverage      $opts{insertcov}
 maxUpDownCoverage      $opts{updowncov}
 blastn                 $opts{blastopts}
@@ -325,12 +327,18 @@ sub Print_stats {
 						my $elementLength = $elementEnd - $elementBegin + 1;
 						
 						my $emptyLength = $emptyEnd - $emptyBegin + 1;
-						
+
+						# distance between the captain start codon and the 5' end of the element, according to captain orientation
+						my ($capBegin, $capEnd, $capStrand) = @{$captains->{$featureID}->{$refStarshipID}->{$refContigID}};
+						my $captainDistance = $capBegin - $elementBegin;
+						$captainDistance = $elementEnd - $capEnd if ($capStrand eq '-');
+
 						my $warning;
 						$warning = "*element length > $maxStarshipLengthFlag bp" if ($elementLength > $maxStarshipLengthFlag);
 						$warning = "*element length < $minStarshipLengthFlag bp" if ($elementLength < $minStarshipLengthFlag);
 						$warning .= " *empty site > $maxDR bp" if ($emptyLength > $maxDR);
 						$warning .= " *empty site < $minDR bp" if ($emptyLength < $minDR);
+						$warning .= " *captain > $maxCaptainDistanceFlag bp from 5' end" if ($captainDistance > $maxCaptainDistanceFlag);
 						$warning = '.' if (not defined $warning);
 						
 						my $quality = 'dup';
@@ -1969,7 +1977,7 @@ sub Opts_check {
 		$opts->{'downstream'} = '0-5000';
 	}
 	if (not defined $opts->{'length'}) {
-		$opts->{'length'} = '15000-800000';
+		$opts->{'length'} = '6000-800000';
 	}
 	# blastn parameters
 	# dc-megablast Discontiguous megablast used to find more distant (e.g., interspecies) sequences, hopefully will help with larger gaps and highly evolving content

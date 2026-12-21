@@ -32,7 +32,7 @@ Required:
 
 Required, with defaults:
 --minlength         INT    min length in bp of an element to compare.
-                           (default: 15000)
+                           (default: 6000)
 --pid               INT    min perc identity of a local alignment for it to
                            count towards identity and coverage.
                            (default: 80)
@@ -534,7 +534,7 @@ sub Opts_check {
 	usage("\nError: please provide a file to --group\n") if (not defined $opts->{'group'});
 	usage("\nError: the file provided to --group does not exist\n") if (! -f $opts->{'group'});
 	if (not defined $opts->{'minlength'}) {
-		$opts->{'minlength'} = 15000;
+		$opts->{'minlength'} = 6000;
 	} elsif ($opts->{'minlength'} < 1) {
 		usage("\nError: --minlength must be a positive integer\n");
 	}

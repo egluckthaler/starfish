@@ -39,7 +39,7 @@ Required, with defaults:
 --max             INT    max length of extended elements.
                          (in bp; default: 1000000)
 --min             INT    min length of extended elements.
-                         (in bp; default: 15000)
+                         (in bp; default: 6000)
 --blastopts       STR    options to pass to BLASTn.
                          (default: '-task dc-megablast -evalue 0.0001
                          -max_target_seqs 1000000')
@@ -710,7 +710,7 @@ sub Opts_check {
 		$opts->{'max'} = '1000000';
 	}
 	if (not defined $opts->{'min'}) {
-		$opts->{'min'} = '15000';
+		$opts->{'min'} = '6000';
 	}
 	# blastn parameters
 	# dc-megablast Discontiguous megablast used to find more distant (e.g., interspecies) sequences, hopefully will help with larger gaps and highly evolving content
