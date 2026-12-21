@@ -95,10 +95,15 @@ elements.
 methods: 'average' starts with each element (or haplotype) in a group of its
 own, and repeatedly merges the two groups with the highest fraction of linked
 pairs between them, as long as that fraction is >= --support. ties are broken
-by the larger combined group size, then by element name, so the same input
-always gives the same groups. --support 1 requires every pair of elements in a
+by mean similarity, then by the larger combined group size, then by element
+name, so the same input always gives the same groups. --support 1 requires every pair of elements in a
 group to be linked. 'mcl' runs mcl on linked pairs only, weighted by identity x
-coverage. groups are numbered from largest to smallest.
+coverage.
+
+naming: groups are numbered from largest to smallest within each groupID,
+counting elements rather than haplotypes. groups of the same size are ordered
+by their first element ID, so names are reproducible across runs on the same
+input.
 
 quality control: the .group_qc.tsv file reports, for each group, the fraction
 of its pairs that are linked, the min and median identity and coverage of its
