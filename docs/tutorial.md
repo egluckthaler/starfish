@@ -230,7 +230,7 @@ $STARFISHDIR/aux/mergeGroupfiles.pl -t elementFinder/macpha6.element.family.mcl 
 grep -v '^#' elementFinder/macpha6.subfamily.downstream.S0.5.element_qc.tsv | awk -F'\t' '{ print $1"\t"$2"-"$3 }' > elementFinder/macpha6_elements.subfamily.txt
 ```
 
-now measure how similar the cargo of each element is to that of every other element in the same subfamily. The cargo is all sequence between the captain stop codon and the 3' terminus. Any element nested inside the cargo of another element is masked in that element's cargo, so that an element carrying a nested insertion still groups with an otherwise identical element; nested elements are compared separately, as elements in their own right. Elements shorter than 15 kb are not compared (```--minlength```):
+now measure how similar the cargo of each element is to that of every other element in the same subfamily. The cargo is all sequence between the captain stop codon and the 3' terminus. Any element nested inside the cargo of another element is masked in that element's cargo, so that an element carrying a nested insertion still groups with an otherwise identical element; nested elements are compared separately, as elements in their own right. Elements shorter than 6 kb are not compared (```--minlength```):
 ```
 starfish cargotype -T 2 -b elementFinder/macpha6.elements.bed -a ome2assembly.txt -g elementFinder/macpha6_elements.subfamily.txt -x macpha6 -o elementFinder/
 ```

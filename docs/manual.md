@@ -225,11 +225,11 @@ Required, with defaults:
 -T, --threads       INT    number of threads for parallel BLASTn search.
                            (default: 2)
 --upstream          I-I    bp range to search upstream of candidate captains.
-                           (default: 0-17000)
+                           (default: 0-8000)
 --downstream        I-I    bp range to search downstream of hits to upstreams.
-                           (default: 0-14000)
+                           (default: 0-5000)
 --length            I-I    min-max insertion length.
-                           (default: 2000-700000)
+                           (default: 6000-800000)
 --pid               INT    min perc identity of alignments in blastn and nucmer.
                            (default: 90)
 --hsp               INT    min alignment length for blastn and nucmer.
@@ -262,7 +262,7 @@ To reduce the risk of false positives, several filtering steps are implemented:
 3. Any pair of boundaries whose upstream and downstream flanking sequences align over at least ```--flankcov``` of their length is removed. Helps avoid false boundaries identified when the same TE flanking a captain. 
 4. Any pair of boundaries whose sequence aligns over at least ```--insertcov``` of its length to the contig containing a candidate insertion site is removed. Helps avoid recovering element fragments instead of actual elements. 
 
-Several hardcoded values within the command script are used to flag possible false positives in the outputted .stats file based on the expected minimum and maximum length of the direct repeats, the maximum length of an empty site, and the minimum and maximum lengths of predicted elements. You should never have to edit these, but if you want to, they are located at the top of the command script. 
+Several hardcoded values within the command script are used to flag possible false positives in the outputted .stats file based on the expected minimum and maximum length of the direct repeats, the maximum length of an empty site, the minimum and maximum lengths of predicted elements, and the maximum distance between the captain start codon and the 5' end of the element (a warning is printed when the captain lies more than 3000 bp from the 5' end). You should never have to edit these, but if you want to, they are located at the top of the command script. 
 
 Checkpoint files are periodically printed out to help restart interrupted analyses. If you change ANY filtering parameters, you should remove any existing checkpoint files and restart the analysis. 
 
@@ -560,7 +560,7 @@ Required:
 
 Required, with defaults:
 --minlength         INT    min length in bp of an element to compare.
-                           (default: 15000)
+                           (default: 6000)
 --pid               INT    min perc identity of a local alignment for it to
                            count towards identity and coverage.
                            (default: 80)
@@ -672,7 +672,7 @@ Required, with defaults:
 --max             INT    max length of extended elements.
                          (in bp; default: 1000000)
 --min             INT    min length of extended elements.
-                         (in bp; default: 15000)
+                         (in bp; default: 6000)
 --blastopts       STR    options to pass to BLASTn.
                          (default: '-task dc-megablast -evalue 0.0001
                          -max_target_seqs 1000000')
