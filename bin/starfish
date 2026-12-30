@@ -44,6 +44,8 @@ Additional commands:
    family             assign captains to families by phylogenetic placement.
    subfamily          calculate pairwise similarity between the mobilisation
                       components of elements, for subfamily designation.
+   structurefilter    filter candidate proteins by structural similarity to
+                      a reference structure.
    cargotype          calculate pairwise similarity between the cargo of
                       elements, for cargotype designation.
    extend             extend downstream element boundary using BLASTn alignments.
@@ -116,6 +118,10 @@ main: {
 		usage("\n[$datestring] error: the \'subfamily\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/subfamily");
 		print "[$datestring] executing command: starfish subfamily $ARGS\n";
 		exit run_command("perl -I $starfishLIB $starfishDIR/main/subfamily $ARGS");
+	} elsif ($COMMAND eq 'structurefilter') {
+		usage("\n[$datestring] error: the \'structurefilter\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/structurefilter");
+		print "[$datestring] executing command: starfish structurefilter $ARGS\n";
+		exit run_command("perl -I $starfishLIB $starfishDIR/main/structurefilter $ARGS");
 	} elsif ($COMMAND eq 'cargotype') {
 		usage("\n[$datestring] error: the \'cargotype\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/cargotype");
 		print "[$datestring] executing command: starfish cargotype $ARGS\n";
@@ -201,6 +207,6 @@ sub Opts_check {
 	my ($COMMAND) = @_;
 	usage() if (not defined $COMMAND);
 	usage() if ($COMMAND =~ m/^help$|^-h$|^--help$/);
-	usage("\nError: please specify a valid command\n") if ($COMMAND !~ m/^version$|^sim$|^group$|^subfamily$|^cargotype$|^dereplicate$|^flank$|^extend$|^summarize$|^insert$|^cargo$|^pair-viz$|^locus-viz$|^coverage$|^genome-viz$|^format$|^format-ncbi$|^annotate$|^family$|^consolidate$|^sketch$|^augment$|^dereplicate-hood$/);
+	usage("\nError: please specify a valid command\n") if ($COMMAND !~ m/^version$|^sim$|^group$|^subfamily$|^structurefilter$|^cargotype$|^dereplicate$|^flank$|^extend$|^summarize$|^insert$|^cargo$|^pair-viz$|^locus-viz$|^coverage$|^genome-viz$|^format$|^format-ncbi$|^annotate$|^family$|^consolidate$|^sketch$|^augment$|^dereplicate-hood$/);
 }
 

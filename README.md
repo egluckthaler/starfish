@@ -65,6 +65,7 @@ Many ```starfish``` commands have dependencies that are stand-alone programs in 
 |`family`| `epa-ng`, `gappa`, `mafft` | [Barbera et al. 2019](https://pmc.ncbi.nlm.nih.gov/articles/PMC6368480/), [Czech et al. 2020](https://pmc.ncbi.nlm.nih.gov/articles/PMC7214027/), [Katoh and Standley](https://pubmed.ncbi.nlm.nih.gov/23329690/) |
 |`subfamily`| `blastn` | [Camacho et al. 2009](https://pubmed.ncbi.nlm.nih.gov/20003500/) |
 |`cargotype`| `mummer4` | [Marcais et al 2018](https://pubmed.ncbi.nlm.nih.gov/29373581/) |
+|`structurefilter`| `foldseek`, `ProstT5` | [van Kempen et al. 2023](https://www.nature.com/articles/s41587-023-01773-0), [Heinzinger et al. 2023](https://www.biorxiv.org/content/10.1101/2023.07.23.550085v1) |
 |`group`| `mcl` (`--method mcl` only) | [Enright et al. 2002](https://pubmed.ncbi.nlm.nih.gov/11917018/) |
 |`*-viz`|`circos`, `gggenomes`, `mummer4`, <br />`mafft`, `minimap2`| [Krzywinski et al. 2009](https://pubmed.ncbi.nlm.nih.gov/19541911/), [Hackl and Ankenbrand 2022](https://thackl.github.io/gggenomes/authors.html), [Marcais et al 2018](https://pubmed.ncbi.nlm.nih.gov/29373581/), <br />[Katoh and Standley](https://pubmed.ncbi.nlm.nih.gov/23329690/), [Li 2018](https://pubmed.ncbi.nlm.nih.gov/29750242/)|
 

@@ -33,6 +33,7 @@ requirements:
     - metaeuk=6.a5d39d9
     - mafft
     - mmseqs2=14.7e284
+    - foldseek=10.941cd33  # starfish structurefilter: 3Di prediction and search
     - samtools=1.6
     - strobealign=0.13.*  # default aligner for starfish coverage
     - eggnog-mapper=2.1.12

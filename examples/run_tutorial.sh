@@ -4,6 +4,9 @@
 # (docs/tutorial.md)
 # on the example data in this directory, then checks that the results match
 # the expected output. Exits non-zero if any step fails or any check fails.
+# It also runs the sanity checks of starfish structurefilter, which is not part
+# of the tutorial: a real screen needs a 2.25 GB model download and hours of CPU,
+# but its input checks run in a second and are worth catching here.
 
 ## subs
 usage(){
@@ -104,6 +107,7 @@ main(){
         check_bin strobealign
         check_bin samtools
         check_bin bedtools
+        check_bin foldseek
         STARFISHDIR=$(dirname -- "$(command -v -- starfish)")/../
         echo "[$(date)] using starfish in $STARFISHDIR"
 
@@ -112,6 +116,7 @@ main(){
         element_finder
         region_finder
         coverage_test
+        structurefilter_test
     else
         [[ -d "$OUTDIR" ]] || die "$OUTDIR does not exist, nothing to check"
         cd "$OUTDIR"
@@ -322,6 +327,59 @@ coverage_test(){
     sf coverage_paired coverage -m paired -r coverage/paired.txt -l coverage/elements.fna -x paired -o coverage/paired/ -T "$THREADS" -B 2 --clean
     sf coverage_filtered coverage -m paired -r coverage/paired.txt -l coverage/elements.fna -x filtered -o coverage/filtered/ -T "$THREADS" -B 2 --clean --filter
     rm -f coverage/sim.*.fq
+}
+
+## starfish structurefilter
+# Only the sanity checks are run here: a real screen needs the 2.25 GB ProstT5
+# model weights and hours of CPU, so it is run by hand rather than in CI.
+# Each case below must fail, with its own message, before anything expensive starts.
+structurefilter_test(){
+    section "Structure filter sanity checks"
+    mkdir structureFilter structureFilter/emptydb structureFilter/truncdb structureFilter/fakedb structureFilter/out
+
+    # a model file that is too small is an interrupted download. the sparse file in
+    # fakedb stands in for the real weights, which are never read because every case
+    # below fails before any prediction is run
+    head -c 1000 /dev/zero > structureFilter/truncdb/prostt5-f16.gguf
+    truncate -s 2400000000 structureFilter/fakedb/prostt5-f16.gguf
+
+    # amino acid queries, nucleotide queries, a fasta with a duplicated ID, and a
+    # file that is not a structure
+    perl -ne 'if (/^>/) { $n++; last if ($n > 3); } print;' "$EXAMPLEDIR/../db/captainRefs/captainRefs_1028.fasta" > structureFilter/queries.faa
+    perl -ne 'if (/^>/) { $n++; last if ($n > 1); } print;' "$EXAMPLEDIR/assembly/mp040.fasta" > structureFilter/nucleotide.faa
+    perl -pe 's/^>.+$/>duplicated/;' structureFilter/queries.faa > structureFilter/duplicated.faa
+    echo "not a structure" > structureFilter/notastructure.cif
+
+    sf_check_fails "no model file" structureFilter/queries.faa structureFilter/emptydb \
+        "download them once with"
+    sf_check_fails "truncated model file" structureFilter/queries.faa structureFilter/truncdb \
+        "so the download did not finish"
+    sf_check_fails "nucleotide query" structureFilter/nucleotide.faa structureFilter/fakedb \
+        "looks like nucleotide sequence"
+    sf_check_fails "duplicated query ID" structureFilter/duplicated.faa structureFilter/fakedb \
+        "appears more than once"
+    sf_check_fails "reference is not a structure" structureFilter/queries.faa structureFilter/fakedb \
+        "foldseek createdb failed on structureFilter/notastructure.cif"
+}
+
+# run starfish structurefilter on input that is meant to be rejected, and check that
+# it exits non-zero with the expected message
+sf_check_fails(){
+    local label=$1 query=$2 database=$3 expected=$4
+    local out status
+    set +e
+    out=$(starfish structurefilter -q "$query" -r structureFilter/notastructure.cif -d "$database" \
+        -x sf -o structureFilter/out -T "$THREADS" 2>&1)
+    status=$?
+    set -e
+    if [[ $status -eq 0 ]]; then
+        fail "structurefilter, $label: exited 0 but should have failed"
+    elif grep -qF -- "$expected" <<<"$out"; then
+        pass "structurefilter, $label"
+    else
+        fail "structurefilter, $label: expected '$expected', got:"
+        tail -3 <<<"$out" | sed 's/^/        /'
+    fi
 }
 
 #### CHECKS ####
