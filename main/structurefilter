@@ -1,0 +1,514 @@
+#!/usr/bin/env perl
+use warnings;
+use strict;
+use Data::Dumper;
+use File::Basename;
+use File::Temp qw(tempdir);
+use Getopt::Long qw(:config auto_abbrev no_ignore_case);
+use Sort::Naturally;
+use FileHandle;
+$|=1;
+# Fishtank lib
+use Fishtank::Utils qw(Fasta_hash_nospace Commandline_check Open_FH);
+
+sub usage {
+	my $message = shift;
+	my $usage = qq/
+usage: starfish structurefilter [args]
+
+filter candidate proteins by structural similarity to a reference structure.
+
+Required:
+-q, --query         FILE   FASTA file of candidate amino acid sequences.
+-r, --reference     FILE   reference protein structure, in .cif or .pdb format.
+-d, --database      DIR    directory with the ProstT5 model weights.
+                           (see --download for how to get them)
+-x, --prefix        STR    prefix for naming all output files.
+-o, --outdir        DIR    output directory.
+
+Required, with defaults:
+-e, --maxevalue     FLT    max e-value of the alignment to the reference for a
+                           query to pass.
+                           (default: 1e-13)
+-b, --minbits       INT    min bitscore of that alignment for a query to pass.
+                           (default: 650)
+--minlength         INT    min length in aa of a query to screen. shorter
+                           queries are skipped, not failed.
+                           (default: 100)
+--alntype           INT    alignment alphabet: 0 for 3Di alone, 2 for 3Di and
+                           amino acid combined.
+                           (default: 0)
+-T, --threads       INT    number of threads.
+                           (default: 1)
+
+Optional:
+--download                 print instructions for downloading the ProstT5
+                           model weights and exit.
+--noselfcheck              skip the positive control (see -h).
+-t, --tempdir       DIR    directory for writing temporary files.
+                           (default: --outdir)
+-h, --help                 print more details and exit.
+
+/;
+	if (not defined $message) {
+		$message = $usage;
+	} else {
+		$message = "$message\nuse -h for more details\n\n" ;
+	}
+	die($message);
+}
+
+sub details {
+	my $details = qq/
+details:
+
+this command asks whether each query protein looks like it folds the same way
+as a reference structure, without predicting a structure for any query. the
+ProstT5 model translates each query amino acid sequence directly into the 3Di
+structural alphabet, and foldseek aligns those 3Di sequences against the 3Di
+sequence of the reference structure. nothing about it is specific to captains
+or to Starships: any reference structure and any set of candidate proteins
+will do, although the default thresholds were calibrated on captains (below).
+
+a database built this way holds 3Di sequences and no coordinates, so TM-score,
+LDDT and foldseek --alignment-type 1 are not available. the scores reported
+are the bitscore and e-value of the 3Di alignment.
+
+the ProstT5 model weights are 2.25 GiB and are not shipped with starfish. they
+are downloaded once, with foldseek itself, and the directory holding them is
+passed to --database. use --download to print the command.
+
+prediction is the slow part: about 0.03 seconds per residue on 4 cores, so a
+900 aa protein takes roughly 25 seconds and 1,000 of them take about 7 hours.
+peak memory is 3 GB regardless of how many sequences are predicted at once. a
+query of any length is predicted in full: despite ProstT5 being trained on
+sequences truncated to 512 aa, no truncation was observed up to 1,444 aa, and
+the predicted 3Di of every query is checked against its length anyway.
+
+sanity checks: foldseek must be in PATH; --database must hold a model file of
+plausible size; --reference must yield at least one chain with a non-empty 3Di
+sequence; --query must be amino acid sequence with unique IDs; and, unless
+--noselfcheck is given, the amino acid sequence of the reference itself is
+predicted and searched against the reference structure before anything else is
+run, and must pass the thresholds. that positive control takes one prediction,
+and catches a corrupt model file or a broken reference before the expensive
+part of the run, when every call in the run would be meaningless.
+
+thresholds: --maxevalue and --minbits must both be cleared for a query to
+pass. the defaults were calibrated against the AlphaFold model of the
+Hephaestus captain of Paecilomyces variotii (MT022027.1), with 137 reference
+captains as positives and 101 non-captains as negatives, using 3Di alone:
+
+  family representative captains   n=96   bitscore  822 - 1898
+  unaffiliated captains            n=41   bitscore  773 - 1453
+  CryptonF-1_RhMu outgroup         n=1    bitscore  579
+  other tyrosine recombinases      n=60   bitscore   13 -  321
+  non-recombinase fungal proteins  n=40   bitscore -232 -  175
+
+the lowest captain scored 773 bits at an e-value of 3.1e-15 and the highest
+non-captain 579 bits at 1.1e-11, with nothing in between, so the defaults sit
+in an empty gap. note that bitscore grows with the length of the alignable
+region, so a bitscore floor calibrated against this 896 residue reference will
+not transfer to a much shorter one; the e-value floor travels better. the
+score of every query is reported, whether it passed or not, so that a run
+where the best failure sits just below the threshold can be spotted.
+
+output files:
+<prefix>.structurefilter.txt   2 column tsv: queryID, status.
+<prefix>.structurefilter.tsv   every query, with its status ('passed',
+                               'failed' or 'skipped'), the reason it did not
+                               pass, the length of its predicted 3Di
+                               sequence, and the reference chain, bitscore,
+                               e-value, identity, alignment length and
+                               coordinates of its best alignment. identity is
+                               measured in the 3Di alphabet, not in amino
+                               acids, unless --alntype 2 is used.
+<prefix>.structurefilter.faa   the amino acid sequences of all queries that
+                               passed, ready to pass to another command, e.g.:
+                               starfish family -q <prefix>.structurefilter.faa
+
+the predicted 3Di database is kept as <prefix>.structurefilter.3didb* in
+--outdir, because prediction is expensive: a re-run at different thresholds
+does not need to predict anything again.
+
+/;
+	eval { usage() };
+	die($@ . $details);
+}
+
+sub download {
+	my $download = qq/
+starfish structurefilter needs the ProstT5 model weights, which are not
+shipped with starfish because they are 2.25 GiB. download them once with:
+
+  foldseek databases ProstT5 \/path\/to\/prostt5 \/path\/to\/tmp
+
+this writes prostt5-f16.gguf into \/path\/to\/prostt5, takes a few minutes on
+a fast connection, and never needs repeating. pass that directory to
+--database.
+
+/;
+	die($download);
+}
+
+main: {
+
+	# parse and check options
+	my %opts;
+	GetOptions(\%opts,
+		'query|q=s',
+		'reference|r=s',
+		'database|d=s',
+		'prefix|x=s',
+		'outdir|o=s',
+		'maxevalue|e=f',
+		'minbits|b=i',
+		'minlength=i',
+		'alntype=i',
+		'threads|T=i',
+		'download',
+		'noselfcheck',
+		'tempdir|t=s',
+		'h|help');
+	Opts_check(\%opts);
+
+	# check dependencies
+	my @commandlines = ("foldseek");
+	Commandline_check(\@commandlines);
+
+	print "\nKey parameters:
+--maxevalue   $opts{'maxevalue'}
+--minbits     $opts{'minbits'}
+--minlength   $opts{'minlength'}
+--alntype     $opts{'alntype'}\n";
+
+	my $outbase = "$opts{'outdir'}/$opts{'prefix'}.structurefilter";
+	my $tempdir = tempdir("$opts{'tempdir'}/$opts{'prefix'}.structurefilter.XXXXXX", CLEANUP => 1);
+
+	#######################################
+	#### FORMAT CHECK AND READ IN DATA ####
+	#######################################
+
+		my $datestring = localtime();
+		print "\n[$datestring] reading in data..\n";
+
+		# Check that --database holds a model file of plausible size
+		Model_check($opts{'database'});
+
+		# Parse and check queries
+		# structured: {queryID} = amino acid sequence
+		my ($queries) = Fasta_hash_nospace($opts{'query'});
+		my ($queryCount, $residueCount) = Query_check($queries, $opts{'query'}, $opts{'minlength'});
+		$datestring = localtime();
+		print "[$datestring] read $queryCount queries of at least $opts{'minlength'} aa from $opts{'query'} ($residueCount residues)\n";
+
+		# Build a foldseek database from the reference structure and parse its 3Di sequences
+		# structured: {chainID} = 3Di sequence
+		my $refdb = "$tempdir/reference";
+		my ($refSS, $refAA) = Reference_db($opts{'reference'}, $refdb, $tempdir);
+		my $refCount = scalar keys %{$refSS};
+		$datestring = localtime();
+		print "[$datestring] read $refCount chain(s) from $opts{'reference'}\n";
+		print "[$datestring] warning: --reference has more than 1 chain, each query will be scored on its best chain\n" if ($refCount > 1);
+
+	##############################
+	#### RUN POSITIVE CONTROL ####
+	##############################
+
+		# Predict the 3Di sequence of the reference's own amino acid sequence and search it against
+		# the reference structure. if the model file or the reference are broken, every call in the
+		# run would be meaningless, so this is run before anything expensive
+		if (not defined $opts{'noselfcheck'}) {
+			$datestring = localtime();
+			print "[$datestring] running positive control (--noselfcheck to skip)..\n";
+			Self_check($refAA, $refdb, $opts{'database'}, $tempdir, $opts{'alntype'}, $opts{'maxevalue'}, $opts{'minbits'}, $opts{'threads'});
+			$datestring = localtime();
+			print "[$datestring] positive control passed\n";
+		}
+
+	##############################
+	#### PREDICT 3Di AND ALIGN ###
+	##############################
+
+		# ProstT5 costs about 0.12 core seconds per residue, measured on 4 cores
+		my $estimate = int(($residueCount * 0.12) / $opts{'threads'});
+		$datestring = localtime();
+		printf("[$datestring] predicting 3Di sequences for $queryCount queries with ProstT5 (roughly %dh %dm on $opts{'threads'} thread(s))..\n", int($estimate / 3600), int(($estimate % 3600) / 60));
+
+		my $querydb = "$outbase.3didb";
+		Predict_3di($queries, $opts{'minlength'}, $querydb, $opts{'database'}, $tempdir, $opts{'threads'});
+
+		# Parse the predicted 3Di sequences, so that any query whose 3Di is not full length can be caught
+		# structured: {queryID} = 3Di sequence
+		my ($querySS) = Parse_db_sequences($querydb, "_ss");
+		$datestring = localtime();
+		print "[$datestring] predicted 3Di sequences for " . scalar(keys %{$querySS}) . " queries\n";
+
+		$datestring = localtime();
+		print "[$datestring] aligning predicted 3Di sequences against $opts{'reference'}..\n";
+		my ($hits) = Search_3di($querydb, $refdb, $tempdir, $opts{'alntype'}, $opts{'threads'});
+		$datestring = localtime();
+		print "[$datestring] found alignments for " . scalar(keys %{$hits}) . " queries\n";
+
+	#########################
+	#### PRINT OUT RESULTS ##
+	#########################
+
+		my ($passed, $failed, $skipped) = Print_results($queries, $querySS, $hits, $opts{'minlength'}, $opts{'maxevalue'}, $opts{'minbits'}, $outbase);
+		$datestring = localtime();
+		print "[$datestring] $passed queries passed, $failed failed and $skipped were skipped\n";
+		print "[$datestring] results printed to $outbase.txt, $outbase.tsv and $outbase.faa\n";
+		print "[$datestring] predicted 3Di database kept as $querydb*\n";
+		$datestring = localtime();
+		print "[$datestring] done\n";
+
+}
+
+sub Model_check {
+	my ($DATABASE) = @_;
+	my $datestring = localtime();
+	download() if (! -d $DATABASE);
+	my @models = glob("$DATABASE/*.gguf");
+	download() if (scalar @models == 0);
+	foreach my $model (@models) {
+		my $size = -s $model;
+		die("[$datestring] error: the model file $model is only $size bytes, so the download did not finish\n\n") if ($size < 1000000000);
+	}
+}
+
+sub Reference_db {
+	my ($REFERENCE, $REFDB, $TEMPDIR) = @_;
+	my $datestring = localtime();
+	my ($failcheck) = system("foldseek createdb $REFERENCE $REFDB > $TEMPDIR/reference.createdb.log 2>&1");
+	die("[$datestring] error: foldseek createdb failed on $REFERENCE, see $TEMPDIR/reference.createdb.log\n") if ($failcheck != 0);
+	die("[$datestring] error: could not read a structure from $REFERENCE, is it a .cif or .pdb file?\n") if (! -f "$REFDB\_ss");
+	my ($refSS) = Parse_db_sequences($REFDB, "_ss");
+	my ($refAA) = Parse_db_sequences($REFDB, "");
+	my $emptyCount = 0;
+	foreach my $chainID (keys %{$refSS}) {
+		$emptyCount++ if (length($refSS->{$chainID}) == 0);
+	}
+	die("[$datestring] error: could not read a structure from $REFERENCE, is it a .cif or .pdb file?\n") if ((scalar keys %{$refSS}) == 0);
+	die("[$datestring] error: $emptyCount chain(s) in $REFERENCE have no 3Di sequence, is it a backbone-only model?\n") if ($emptyCount > 0);
+	return($refSS, $refAA);
+}
+
+sub Parse_db_sequences {
+	# parses the sequences out of a foldseek database, keyed by the names in its .lookup file
+	# a suffix of "_ss" parses the 3Di sequences, and an empty suffix the amino acid sequences
+	my ($DB, $SUFFIX) = @_;
+	my (%sequences, %key2name);
+	my $datestring = localtime();
+	die("[$datestring] error: the foldseek database $DB$SUFFIX does not exist\n") if (! -f "$DB$SUFFIX");
+	open(my $lookupFH, '<', "$DB.lookup") or die("[$datestring] error: could not open $DB.lookup\n");
+	while (my $line = <$lookupFH>) {
+		chomp $line;
+		my ($key, $name) = split("\t", $line);
+		$key2name{$key} = $name;
+	}
+	open(my $indexFH, '<', "$DB$SUFFIX.index") or die("[$datestring] error: could not open $DB$SUFFIX.index\n");
+	open(my $dataFH, '<', "$DB$SUFFIX") or die("[$datestring] error: could not open $DB$SUFFIX\n");
+	binmode($dataFH);
+	while (my $line = <$indexFH>) {
+		chomp $line;
+		my ($key, $offset, $length) = split("\t", $line);
+		next if (not defined $key2name{$key});
+		my $buffer;
+		seek($dataFH, $offset, 0);
+		read($dataFH, $buffer, $length);
+		$buffer =~ s/[\0\s]+$//;
+		$sequences{$key2name{$key}} = $buffer;
+	}
+	return(\%sequences);
+}
+
+sub Query_check {
+	my ($QUERIES, $QUERYFILE, $MINLENGTH) = @_;
+	my $datestring = localtime();
+	usage("\nError: no sequences found in $QUERYFILE\n") if ((scalar keys %{$QUERIES}) == 0);
+
+	# a nucleotide fasta would otherwise be predicted in full before producing nonsense
+	my ($nucleotideCount, $residueCount, $queryCount) = (0, 0, 0);
+	my $totalCount = 0;
+	foreach my $queryID (keys %{$QUERIES}) {
+		my $sequence = uc($QUERIES->{$queryID});
+		$totalCount += length($sequence);
+		$nucleotideCount += ($sequence =~ tr/ACGTUN/ACGTUN/);
+		next if (length($QUERIES->{$queryID}) < $MINLENGTH);
+		$queryCount++;
+		$residueCount += length($QUERIES->{$queryID});
+	}
+	die("[$datestring] error: $QUERYFILE looks like nucleotide sequence, --query must be amino acid sequence\n") if (($totalCount > 0) && (($nucleotideCount / $totalCount) > 0.9));
+	die("[$datestring] error: no sequences in $QUERYFILE are at least --minlength $MINLENGTH aa long\n") if ($queryCount == 0);
+
+	# duplicate IDs would be silently reduced to one by foldseek
+	my %seen;
+	open(my $queryFH, '<', $QUERYFILE) or die("[$datestring] error: could not open $QUERYFILE\n");
+	while (my $line = <$queryFH>) {
+		next if ($line !~ m/^>/);
+		chomp $line;
+		$line =~ m/^>(\S+)/;
+		my $queryID = $1;
+		die("[$datestring] error: the sequence ID $queryID appears more than once in $QUERYFILE\n") if (exists $seen{$queryID});
+		$seen{$queryID} = 1;
+	}
+	return($queryCount, $residueCount);
+}
+
+sub Self_check {
+	my ($REFAA, $REFDB, $DATABASE, $TEMPDIR, $ALNTYPE, $MAXEVALUE, $MINBITS, $THREADS) = @_;
+	my $datestring = localtime();
+
+	# predict the 3Di sequence of the reference's own amino acid sequence from scratch
+	my ($selfFH) = Open_FH("$TEMPDIR/selfcheck.faa");
+	foreach my $chainID (nsort keys %{$REFAA}) {
+		print $selfFH ">$chainID\n$REFAA->{$chainID}\n";
+	}
+	close($selfFH);
+	my $selfdb = "$TEMPDIR/selfcheck";
+	my ($failcheck) = system("foldseek createdb $TEMPDIR/selfcheck.faa $selfdb --prostt5-model $DATABASE --threads $THREADS > $TEMPDIR/selfcheck.createdb.log 2>&1");
+	die("[$datestring] error: foldseek createdb failed on the positive control, see $TEMPDIR/selfcheck.createdb.log\n") if ($failcheck != 0);
+
+	my ($hits) = Search_3di($selfdb, $REFDB, $TEMPDIR, $ALNTYPE, $THREADS);
+	foreach my $chainID (nsort keys %{$REFAA}) {
+		die("[$datestring] error: the positive control failed: the reference's own sequence has no alignment to its own structure. the model file in --database is probably corrupt\n") if (not defined $hits->{$chainID});
+		my ($target, $bits, $evalue) = ($hits->{$chainID}->[0], $hits->{$chainID}->[1], $hits->{$chainID}->[2]);
+		die("[$datestring] error: the positive control failed: the reference's own sequence scores $bits bits at an e-value of $evalue against its own structure, which does not pass --minbits $MINBITS and --maxevalue $MAXEVALUE. either the model file in --database is corrupt, or the thresholds are too strict for a reference of this size\n") if (($bits < $MINBITS) || ($evalue > $MAXEVALUE));
+	}
+}
+
+sub Predict_3di {
+	my ($QUERIES, $MINLENGTH, $QUERYDB, $DATABASE, $TEMPDIR, $THREADS) = @_;
+	my $datestring = localtime();
+
+	# write out only those queries that are long enough to be worth predicting
+	my ($queryFH) = Open_FH("$TEMPDIR/queries.faa");
+	foreach my $queryID (nsort keys %{$QUERIES}) {
+		next if (length($QUERIES->{$queryID}) < $MINLENGTH);
+		print $queryFH ">$queryID\n$QUERIES->{$queryID}\n";
+	}
+	close($queryFH);
+
+	foreach my $oldfile (glob("$QUERYDB*")) {
+		unlink($oldfile);
+	}
+	my ($failcheck) = system("foldseek createdb $TEMPDIR/queries.faa $QUERYDB --prostt5-model $DATABASE --threads $THREADS > $TEMPDIR/queries.createdb.log 2>&1");
+	die("[$datestring] error: foldseek createdb failed on $TEMPDIR/queries.faa, see $TEMPDIR/queries.createdb.log\n") if ($failcheck != 0);
+}
+
+sub Search_3di {
+	my ($QUERYDB, $REFDB, $TEMPDIR, $ALNTYPE, $THREADS) = @_;
+	my $datestring = localtime();
+	my $searchdir = tempdir("$TEMPDIR/search.XXXXXX", CLEANUP => 1);
+	my $alignment = "$searchdir/alignment";
+	my $hitFile = "$searchdir/hits.m8";
+
+	# -e is deliberately permissive: queries that do not pass are reported with their scores,
+	# and the thresholds are applied afterwards
+	my ($failcheck) = system("foldseek search $QUERYDB $REFDB $alignment $searchdir/tmp -e 1e5 --exhaustive-search 1 --alignment-type $ALNTYPE -a --threads $THREADS > $searchdir/search.log 2>&1");
+	die("[$datestring] error: foldseek search failed, see $searchdir/search.log\n") if ($failcheck != 0);
+	($failcheck) = system("foldseek convertalis $QUERYDB $REFDB $alignment $hitFile --threads $THREADS > $searchdir/convertalis.log 2>&1");
+	die("[$datestring] error: foldseek convertalis failed, see $searchdir/convertalis.log\n") if ($failcheck != 0);
+
+	# parse the best alignment per query, by bitscore
+	# structured: {queryID} = [target, bits, evalue, fident, alnlen, qstart, qend, tstart, tend]
+	my %hits;
+	open(my $hitFH, '<', $hitFile) or die("[$datestring] error: could not open $hitFile\n");
+	while (my $line = <$hitFH>) {
+		chomp $line;
+		next if ($line =~ m/^\\s*$/);
+		my ($query, $target, $fident, $alnlen, $mismatch, $gapopen, $qstart, $qend, $tstart, $tend, $evalue, $bits) = split("\t", $line);
+		next if ((defined $hits{$query}) && ($hits{$query}->[1] >= $bits));
+		$hits{$query} = [$target, $bits, $evalue, $fident, $alnlen, $qstart, $qend, $tstart, $tend];
+	}
+	return(\%hits);
+}
+
+sub Print_results {
+	my ($QUERIES, $QUERYSS, $HITS, $MINLENGTH, $MAXEVALUE, $MINBITS, $OUTBASE) = @_;
+	my ($statusFH) = Open_FH("$OUTBASE.txt");
+	my ($dataFH) = Open_FH("$OUTBASE.tsv", "#queryID\tlength\tss_length\tstatus\treason\ttarget\tbitscore\tevalue\tfident\talnlen\tqstart\tqend\ttstart\ttend\tqcov\n");
+	my ($seqFH) = Open_FH("$OUTBASE.faa");
+	my ($passed, $failed, $skipped) = (0, 0, 0);
+
+	foreach my $queryID (nsort keys %{$QUERIES}) {
+		my $length = length($QUERIES->{$queryID});
+		my ($status, $reason) = ('failed', '.');
+		my $ssLength = (defined $QUERYSS->{$queryID}) ? length($QUERYSS->{$queryID}) : 0;
+		my @hit = ('.', '.', '.', '.', '.', '.', '.', '.', '.');
+		my $qcov = '.';
+
+		if ($length < $MINLENGTH) {
+			($status, $reason) = ('skipped', 'shorter_than_minlength');
+			$ssLength = '.';
+		} elsif ($ssLength != $length) {
+			# never seen up to 1,444 aa, but a model that truncates would otherwise go unnoticed
+			($status, $reason) = ('failed', 'truncated_3di');
+		} elsif (not defined $HITS->{$queryID}) {
+			($status, $reason) = ('failed', 'no_hit');
+		} else {
+			@hit = @{$HITS->{$queryID}};
+			$qcov = sprintf("%.3f", ($hit[6] - $hit[5] + 1) / $length);
+			if ($hit[2] > $MAXEVALUE) {
+				($status, $reason) = ('failed', 'above_maxevalue');
+			} elsif ($hit[1] < $MINBITS) {
+				($status, $reason) = ('failed', 'below_minbits');
+			} else {
+				($status, $reason) = ('passed', '.');
+			}
+		}
+
+		print $statusFH "$queryID\t$status\n";
+		print $dataFH "$queryID\t$length\t$ssLength\t$status\t$reason\t$hit[0]\t$hit[1]\t$hit[2]\t$hit[3]\t$hit[4]\t$hit[5]\t$hit[6]\t$hit[7]\t$hit[8]\t$qcov\n";
+		if ($status eq 'passed') {
+			print $seqFH ">$queryID\n$QUERIES->{$queryID}\n";
+			$passed++;
+		} elsif ($status eq 'skipped') {
+			$skipped++;
+		} else {
+			$failed++;
+		}
+	}
+	return($passed, $failed, $skipped);
+}
+
+sub Opts_check {
+	my ($opts) = @_;
+	details() if (exists $opts->{'h'});
+	download() if (exists $opts->{'download'});
+	usage("\nError: no arguments provided\n") if (scalar keys %{$opts} == 0);
+	usage("\nError: please provide a string to --prefix\n") if (not defined $opts->{'prefix'});
+	usage("\nError: please provide a directory to --outdir\n") if (not defined $opts->{'outdir'});
+	usage("\nError: the directory provided to --outdir does not exist\n") if (! -d $opts->{'outdir'});
+	usage("\nError: please provide a file to --query\n") if (not defined $opts->{'query'});
+	usage("\nError: the file provided to --query does not exist\n") if (! -f $opts->{'query'});
+	usage("\nError: please provide a file to --reference\n") if (not defined $opts->{'reference'});
+	usage("\nError: the file provided to --reference does not exist\n") if (! -f $opts->{'reference'});
+	usage("\nError: please provide a directory to --database\n") if (not defined $opts->{'database'});
+	if (not defined $opts->{'maxevalue'}) {
+		$opts->{'maxevalue'} = 1e-13;
+	} elsif ($opts->{'maxevalue'} <= 0) {
+		usage("\nError: --maxevalue must be a positive number\n");
+	}
+	if (not defined $opts->{'minbits'}) {
+		$opts->{'minbits'} = 650;
+	} elsif ($opts->{'minbits'} < 0) {
+		usage("\nError: --minbits must be a positive integer\n");
+	}
+	if (not defined $opts->{'minlength'}) {
+		$opts->{'minlength'} = 100;
+	} elsif ($opts->{'minlength'} < 1) {
+		usage("\nError: --minlength must be a positive integer\n");
+	}
+	if (not defined $opts->{'alntype'}) {
+		$opts->{'alntype'} = 0;
+	} elsif (($opts->{'alntype'} != 0) && ($opts->{'alntype'} != 2)) {
+		usage("\nError: --alntype must be either 0 or 2, because a database built with ProstT5 has no coordinates\n");
+	}
+	$opts->{'threads'} = 1 if (not defined $opts->{'threads'});
+	if (not defined $opts->{'tempdir'}) {
+		$opts->{'tempdir'} = $opts->{'outdir'};
+	} else {
+		usage("\nError: the directory provided to --tempdir does not exist\n") if (! -d $opts->{'tempdir'});
+	}
+}

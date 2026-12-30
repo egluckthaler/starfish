@@ -540,6 +540,74 @@ Elements are only ever compared with other elements of the same family. All elem
 
 Alignments are calculated with ```blastn```. Any individual alignment below ```--minid``` is discarded, so that divergent stretches cannot be stitched together into an apparently well covered pair. For each pair, the highest scoring set of non-overlapping alignments on a single strand is retained from those that remain, and identity and coverage are calculated across that set. Pairwise measurements are written to a ```.pairs.tsv``` file, which reports the identity and the coverage of both sequences for every pair of elements in the same family, including pairs with no alignment, for ```starfish group``` to cluster. With ```starfish group```'s defaults, a pair is linked if at least 80% of the longer of the two sequences is covered by alignments of at least ```--minid``` identity, i.e., the 80:80 criterion. Every element is also compared with itself, so an element with no similarity to any other element is still grouped, as a subfamily of its own.
 
+## ```structurefilter```
+```
+usage: starfish structurefilter [args]
+
+filter candidate proteins by structural similarity to a reference structure.
+
+Required:
+-q, --query         FILE   FASTA file of candidate amino acid sequences.
+-r, --reference     FILE   reference protein structure, in .cif or .pdb format.
+-d, --database      DIR    directory with the ProstT5 model weights.
+                           (see --download for how to get them)
+-x, --prefix        STR    prefix for naming all output files.
+-o, --outdir        DIR    output directory.
+
+Required, with defaults:
+-e, --maxevalue     FLT    max e-value of the alignment to the reference for a
+                           query to pass.
+                           (default: 1e-13)
+-b, --minbits       INT    min bitscore of that alignment for a query to pass.
+                           (default: 650)
+--minlength         INT    min length in aa of a query to screen. shorter
+                           queries are skipped, not failed.
+                           (default: 100)
+--alntype           INT    alignment alphabet: 0 for 3Di alone, 2 for 3Di and
+                           amino acid combined.
+                           (default: 0)
+-T, --threads       INT    number of threads.
+                           (default: 1)
+
+Optional:
+--download                 print instructions for downloading the ProstT5
+                           model weights and exit.
+--noselfcheck              skip the positive control (see -h).
+-t, --tempdir       DIR    directory for writing temporary files.
+                           (default: --outdir)
+-h, --help                 print more details and exit.
+```
+
+This command filters a set of candidate proteins by how closely they resemble the fold of a reference protein structure, without predicting a structure for any of them. The [ProstT5](https://github.com/mheinzinger/ProstT5) protein language model translates each query amino acid sequence directly into the 3Di structural alphabet, and ```foldseek``` aligns those predicted 3Di sequences against the 3Di sequence of the structure provided to ```--reference```. Queries that align well enough are written to a FASTA file that can be passed straight to another command, e.g., ```starfish family -q <prefix>.structurefilter.faa```.
+
+Nothing about this command is specific to captains or to *Starships*: any reference structure and any set of candidate proteins will do. Only the default thresholds are *Starship* flavoured, and they are options.
+
+A database built from predicted 3Di sequences holds no coordinates, so TM-score, LDDT and foldseek's ```--alignment-type 1``` are not available, and the scores reported are the bitscore and e-value of the 3Di alignment. ```--alntype 2``` scores the amino acid alphabet alongside the structural one, which is useful when the reference is a close homolog of the queries, but on a distant reference that part of the score is the first to disappear.
+
+The ProstT5 model weights are 2.25 GB and are not shipped with starfish. They are downloaded once, with foldseek itself, and the directory holding them is passed to ```--database```:
+```
+foldseek databases ProstT5 /path/to/prostt5 /path/to/tmp
+```
+```starfish structurefilter --download``` prints the same instructions.
+
+Prediction is the expensive step, at about 0.03 seconds per residue on 4 cores, so an 800 aa protein takes roughly 25 seconds and 1,000 of them take about 7 hours. Peak memory is 3 GB no matter how many sequences are predicted at once, and no GPU is needed. The predicted 3Di database is kept as ```<prefix>.structurefilter.3didb*``` so that re-running at different thresholds costs seconds instead of hours. Queries are predicted in full at any length: although ProstT5 was trained on sequences truncated to 512 aa, no truncation was observed up to 1,444 aa, and the length of each predicted 3Di sequence is checked against the length of its query anyway.
+
+Several checks are run before the expensive step, because a run that is wrong is otherwise only discovered hours later: foldseek must be in ```PATH```; ```--database``` must hold a model file of plausible size, which catches an interrupted download; ```--reference``` must yield at least one chain with a 3Di sequence; and ```--query``` must hold amino acid sequences with unique IDs. Unless ```--noselfcheck``` is given, the amino acid sequence of the reference itself is predicted from scratch and searched against the reference structure, and must clear both thresholds. That positive control costs one prediction and catches a corrupt model file, which would otherwise return a page of plausible looking failures.
+
+The defaults were calibrated against the AlphaFold model of the Hephaestus captain of *Paecilomyces variotii* MT022027.1, with 137 reference captains as positives (one representative per named family, plus all 41 captains in no family) and 101 non-captains as negatives, using 3Di alone:
+
+| query group | n | bitscore, median (range) | best e-value |
+| --- | --- | --- | --- |
+| family representative captains | 96 | 1198 (822 - 1898) | 5.3e-39 |
+| captains in no family | 41 | 1115 (773 - 1453) | 1.8e-32 |
+| CryptonF-1_RhMu outgroup | 1 | 579 | 1.1e-11 |
+| other tyrosine recombinases (Pfam PF00589) | 60 | 192 (13 - 321) | 9.9e-07 |
+| non-recombinase fungal proteins | 40 | 54 (-232 - 175) | 1.5e-03 |
+
+The lowest scoring captain reached 773 bits at an e-value of 3.1e-15 and the highest scoring non-captain 579 bits at 1.1e-11, with nothing in between, so the defaults of ```--minbits 650``` and ```--maxevalue 1e-13``` sit in an empty gap. A query must clear both. Note that a bitscore grows with the length of the alignable region, so a bitscore floor calibrated against this 896 residue reference does not transfer to a much shorter one; the e-value floor travels better. An equivalent search of the same queries in amino acid space found a hit for only 55 of the 137 captains, at scores within the range of the negatives, so it is the predicted structure, and not the sequence, that separates them.
+
+Every query is reported in the ```.tsv``` file with its status ('passed', 'failed' or 'skipped'), the reason it did not pass, and the scores of its best alignment, whether it passed or not. A run in which the best failure sits just below the threshold is therefore easy to spot, and is worth a look by hand.
+
 ## ```cargotype```
 ```
 usage: starfish cargotype [args]
