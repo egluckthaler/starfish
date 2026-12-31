@@ -102,6 +102,9 @@ Required, with defaults:
                          (default: see manual)
 --hmmsearchopts   STR    options to pass to hmmsearch.
                          (default: '--max -E 0.001')
+--minOverlap      FLT    minimum fraction of the shorter gene that must overlap
+                         to use the name of an existing gene.
+                         (default: 0.5)
 
 Optional:
 -g, --gff         FILE   2 column tsv: genome code, path to GFF.
@@ -114,10 +117,9 @@ This command facilitates de novo annotating assemblies for genes of interest usi
 
 NB: do NOT run this command for different genes using the same output directory. Unique output directories should be used for each gene if annotating multiple genes! Failure to do so will result in unexpected errors. 
 
-If a GFF3 file is provided, the coordinates of all the new sequences will be compared against existing gene annotations using ```bedtools```. If overlap is found, the existing gene names will be lifted over and will replace the metaeuk-assigned names. If multiple existing features overlap with a newly predicted gene, their existing featureIDs will be concatenated by ```:``` into a hybrid gene name as follows:
-```
-<genomeID><separator><featureID1>:<featureID2>[:<featureIDn>]
-```
+If a GFF3 file is provided, the coordinates of all the new sequences will be compared against existing gene annotations using ```bedtools```. A new gene overlaps with an existing gene if both are on the same strand and the overlap covers at least ```--minOverlap``` of the shorter gene. If overlap is found, the existing gene name will be lifted over and will replace the metaeuk-assigned name. If multiple existing genes overlap with a newly predicted gene, the name of the existing gene with the largest overlap is used. If multiple newly predicted genes are assigned to the same existing gene, only the longest predicted sequence is kept, and a warning lists the ones that were left out.
+
+The coordinates and sequences output by this command are always the newly predicted ones, even if the name comes from an existing gene. Use ```starfish consolidate``` to combine them with the existing annotations.
 
 Otherwise, all newly predicted genes will be named as follows:
 ```
@@ -132,6 +134,7 @@ The results from multiple ```annotate``` analyses are often combined with each o
 usage: starfish consolidate [args]
 
 combine new and existing gene annotations.
+genes in both files keep their existing coordinates and sequences.
 
 Required:
 -o, --outdir      DIR    output directory.
@@ -159,9 +162,9 @@ Optional:
 -h, --help               print more details and exit.
 ```
 
-This command integrates newly predicted gene annotations and amino acid sequences into existing GFF3, FASTA, and annotation tsv files. Old genes from existing GFF3 and FASTA files that overlap with new genes will have their names, sequences and coordinates replaced with the those of the new genes. If consolidating annotation tsv files, the old annotations will be added to the new annotations instead of replacing them. 
+This command integrates newly predicted gene annotations and amino acid sequences into existing GFF3, FASTA, and annotation tsv files. Genes are matched by name, so the new files should come from a ```starfish annotate``` analysis where the existing GFF3 files were provided to ```--gff```, which gives new genes the name of the existing gene that they overlap with. Old genes that overlap with new genes will keep their original names, sequences and coordinates. If consolidating annotation tsv files, the new annotations will be added to the old annotations instead of replacing them. 
 
-Old genes that don't overlap with any new genes will retain their information, as will new genes that don't overlap with any old genes. Consolidated GFF3, FASTA, and annotation tsv files will be printed to a new file with the original file prefix and the additional suffix ```.consolidated.```
+Old genes that don't overlap with any new genes will retain their information, as will new genes that don't overlap with any old genes. Consolidated GFF3, FASTA, and annotation tsv files will be printed to a new file with the prefix of the new file and the additional suffix ```.consolidated.``` The consolidated GFF3 file will only contain features of the type specified by ```--targetFeat```.
 
 Annotation tsv files can have multiple entries per gene. Genes with multiple entries will have all annotations concatenated into a single string with ```,``` as a separator in the consolidated output file.
 

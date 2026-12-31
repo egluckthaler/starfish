@@ -114,7 +114,7 @@ found 1 new tyr genes and 11 tyr genes that overlap with 13 existing genes
 
 all of the final output files associated with the newly predicted genes will have the suffix ```filt_intersect``` if a gff of existing gene annotations was provided and if new genes were de novo annotated. If a gff was not provided or if no new genes were de novo annotated, the final output files will have the suffix ```filt```. If .filt_intersect files were output, use those file moving forward; otherwise, use the .filt files.
 
-Now consolidate the newly predicted gene coordinates with the existing concatenated gff3:
+Now consolidate the newly predicted genes with the existing concatenated gff3. Existing genes keep their original coordinates, and new genes that don't overlap with an existing gene are added:
 ```
 starfish consolidate -o ./ -g macpha6.gff3 -G geneFinder/macpha6_tyr.filt_intersect.gff
 ```
@@ -141,7 +141,7 @@ grep -P '\ttyr\t' geneFinder/macpha6.bed > geneFinder/macpha6.tyr.bed
 
 #### Key output files
 
-* the \*.filt_intersect.\* files output by ```starfish annotate``` contain all newly predicted genes and amino acid sequences, if a gff of existing gene annotations was provided as in this example (otherwise, look for files with the suffix \*.filt.\*). Newly predicted genes that overlap with an existing gene will keep their original sequenceID (or if overlapping with multiple existing genes, will be assigned a new sequenceID consisting of the concatenated existing gene IDs separated by ':', but will be assigned the newly predicted amino acid sequence in the \*.filt_intersect.fas file. Newly predicted genes that don't overlap with an existing gene will be assigned a new sequenceID that is generated on the fly and that incorporates the string specified by the argument ```--idtag```. 
+* the \*.filt_intersect.\* files output by ```starfish annotate``` contain all newly predicted genes and amino acid sequences, if a gff of existing gene annotations was provided as in this example (otherwise, look for files with the suffix \*.filt.\*). Newly predicted genes that overlap with an existing gene will be assigned the sequenceID of that existing gene (or if overlapping with multiple existing genes, the sequenceID of the one with the largest overlap), but will have the newly predicted amino acid sequence in the \*.filt_intersect.fas file and the newly predicted coordinates in the \*.filt_intersect.gff file. The original coordinates are restored by ```starfish consolidate```. Newly predicted genes that don't overlap with an existing gene will be assigned a new sequenceID that is generated on the fly and that incorporates the string specified by the argument ```--idtag```. 
 
 * the .bed file output from ```starfish sketch``` contains the coordinates of all genes of interest organized into neighborhoods. At this point, it should only contain the coordinates of tyr genes. This bed file will be used as the starting point for the next module.
 
