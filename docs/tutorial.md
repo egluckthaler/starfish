@@ -14,7 +14,7 @@
 ```starfish``` is organized into three main modules: Gene finder, Element finder and classifier, and Region finder. Each has dedicated commands that are typically run sequentially. Auxiliary commands that provide additional utilities and generate visualizations are also available through the commandline. Several useful stand-alone scripts are located in the `$STARFISHDIR/aux/` directory. 
 
 <img
-  src="../assets/starfishWorkflow_v1.1.png"
+  src="../assets/starfishWorkflow_v2.0.png"
   style="display: center; margin: 0 auto; max-width: 400px">
 
 We have provided example data from [Gluck-Thaler et al. 2022](https://academic.oup.com/mbe/article/39/5/msac109/6588634) to illustrate a step-by-step analysis. These data consist of 6 *Starship Voyager* and 1 *Starship Defiant* insertion found in 6 *Macrophomina phaseolina* genomes. Against the reference captain phylogeny shipped with starfish v2, the 6 Voyager captains are assigned to the Cephalus family and the Defiant captain to Ananke. To complete the tutorial, you must have [installed starfish on your machine](installation.md). The tutorial takes ~35 min with 2 processors, of which ```starfish family``` is about 10 min. The placement itself takes seconds; the time goes on the 100 bootstrap replicates that score each assignment, which can be turned off with ```--support 0```. Many commands produce checkpoint files that are useful for restarting an interrupted analysis. Simply remove these .checkpoint files to start an analysis from scratch. 
