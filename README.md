@@ -25,14 +25,15 @@ The ```starfish``` workflow is organized into three main modules: Gene Finder, E
   src="/assets/starfishWorkflow_v1.1.png"
   style="display: center; margin: 0 auto; max-width: 400px">
 
-## What's new in v1.2.0
+## What's new in v2.0
 
-* `starfish flank` has been retired because its boundary predictions proved unreliable ([#35](https://github.com/egluckthaler/starfish/issues/35)). Pass the `.insert.bed` file from `starfish insert` straight to `starfish summarize`.
-* `starfish coverage` now maps reads to each reference element separately and in parallel (`--batch_size`), with optional BAM filtering (`--filter`, `--mapq`, `--flags`). This fixes zero coverage for elements whose fasta headers contain spaces ([#28](https://github.com/egluckthaler/starfish/issues/28)). Because reads are mapped to each element on its own, a read similar to several elements now counts towards each of them, and run time grows with the number of elements. Many thanks to [Adrian Forsythe](https://github.com/AdrianForsythe) for this rewrite ([#23](https://github.com/egluckthaler/starfish/pull/23)).
-* strobealign, the default aligner for `starfish coverage`, is now installed with the conda package ([#22](https://github.com/egluckthaler/starfish/issues/22)).
-* `starfish insert` checkpoints are written safely, so interrupted runs resume where they stopped, and `aux/mergeInsertByGenome.pl` merges insert runs split by genome ([#38](https://github.com/egluckthaler/starfish/pull/38)).
-* `starfish` now exits with the exit status of the command it runs, so failures stop scripts and pipelines. `examples/run_tutorial.sh` runs the step-by-step tutorial on the example data and checks the results, and runs automatically on every change ([#39](https://github.com/egluckthaler/starfish/pull/39)).
-* Fixed the conda and Apptainer builds; the Apptainer image is now tagged with the starfish version as well as `latest` ([#40](https://github.com/egluckthaler/starfish/pull/40)).
+* *Starships* are now classified into families, subfamilies and cargotypes with three new commands. `starfish family` places captains on a reference phylogeny of 1,028 captains, replacing the HMM search. `starfish subfamily` replaces naves, and `starfish cargotype` replaces k-mer haplotypes.
+* `starfish group` now groups elements by average linkage on an explicit criterion of 80% identity over 80% of the longer sequence. It reads the `.pairs.tsv` output of `starfish subfamily` and `starfish cargotype`, and no longer reads `.sim` files.
+* `starfish structurefilter` is a new optional command that filters candidate proteins by structural similarity to a reference structure. It needs `foldseek`, which is [installed separately](docs/installation.md#additional-dependencies).
+* The default minimum element length is now 6 kb instead of 15 kb in `starfish insert` and `starfish extend`.
+* `starfish dereplicate` is faster and gives identical results on repeated runs.
+* `starfish dereplicate-hood` and `starfish sim --mode element` are retired, and the old captain references moved to `db/legacy/`.
+* See the [release notes](https://github.com/egluckthaler/starfish/releases/tag/v2.0.0) for all breaking changes before you update an existing analysis.
 
 ## Quick install with conda
 
