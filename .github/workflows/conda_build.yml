@@ -1,7 +1,8 @@
 name: starfish conda build and upload
 
 # When a release or pre-release is published on GitHub: build the conda package from the
-# release tag, test it, and upload it to anaconda.org.
+# release tag, test it, and upload it to anaconda.org. A pre-release goes under the 'beta'
+# label, so it is installed only with -c egluckthaler/label/beta.
 # On a push to main, a pull request or a manual run: build and test only, no upload.
 on:
   push:
@@ -58,11 +59,13 @@ jobs:
     # without --force, the upload stops with an error if this version is already on anaconda.org
     - name: Upload starfish Package
       if: github.event_name == 'release'
+      env:
+        LABEL: ${{ github.event.release.prerelease && 'beta' || 'main' }}
       run: |
         if [ ! -f "$PACKAGE_FILE" ]; then
           echo "Error: built package $PACKAGE_FILE not found."
           exit 1
         fi
         conda install -n base -y -c conda-forge anaconda-client
-        echo "Uploading $PACKAGE_FILE..."
-        anaconda -t ${{ secrets.ANACONDA_API_TOKEN }} upload "$PACKAGE_FILE"
+        echo "Uploading $PACKAGE_FILE under the label $LABEL..."
+        anaconda -t ${{ secrets.ANACONDA_API_TOKEN }} upload --label "$LABEL" "$PACKAGE_FILE"
