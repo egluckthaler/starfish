@@ -74,9 +74,12 @@ a database built this way holds 3Di sequences and no coordinates, so TM-score,
 LDDT and foldseek --alignment-type 1 are not available. the scores reported
 are the bitscore and e-value of the 3Di alignment.
 
-the ProstT5 model weights are 2.25 GiB and are not shipped with starfish. they
-are downloaded once, with foldseek itself, and the directory holding them is
-passed to --database. use --download to print the command.
+foldseek is not installed with starfish, because its dependencies conflict with
+those of other tools starfish uses. install it in a conda environment of its
+own. the ProstT5 model weights are 2.25 GiB and are not shipped with starfish
+either. they are downloaded once, with foldseek itself, and the directory
+holding them is passed to --database. use --download to print the commands for
+both.
 
 prediction is the slow part: about 0.03 seconds per residue on 4 cores, so a
 900 aa protein takes roughly 25 seconds and 1,000 of them take about 7 hours.
@@ -138,7 +141,15 @@ does not need to predict anything again.
 
 sub download {
 	my $download = qq/
-starfish structurefilter needs the ProstT5 model weights, which are not
+starfish structurefilter needs foldseek, which is not installed with starfish
+because its dependencies conflict with those of other tools starfish uses.
+install it in a conda environment of its own, and add that environment to the
+end of your PATH:
+
+  conda create -n foldseek -c conda-forge -c bioconda foldseek=10.941cd33
+  export PATH=\$PATH:\$(conda info --base)\/envs\/foldseek\/bin
+
+it also needs the ProstT5 model weights, which are not
 shipped with starfish because they are 2.25 GiB. download them once with:
 
   foldseek databases ProstT5 \/path\/to\/prostt5 \/path\/to\/tmp

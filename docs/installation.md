@@ -108,3 +108,12 @@ fi
 ## Additional dependencies
 
 The R package `gggenomes` is used in some visualization commands and can be installed by visiting [the gggenomes github page](https://github.com/thackl/gggenomes)
+
+`foldseek` is only used by `starfish structurefilter`. It can't be installed in the same conda environment as starfish because its dependencies conflict with those of other tools starfish uses, so install it in an environment of its own and add that environment to the end of your PATH:
+
+```
+conda create -n foldseek -c conda-forge -c bioconda foldseek=10.941cd33
+export PATH=$PATH:$(conda info --base)/envs/foldseek/bin
+```
+
+add the `export` line to your .bash_profile or .bashrc to make `foldseek` available every time you log in.

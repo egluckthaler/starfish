@@ -15,7 +15,8 @@ Usage:
   run_tutorial.sh [options]
 
 Run the starfish step-by-step tutorial on the example data and check the output.
-starfish must be in your PATH (e.g. 'conda activate starfish').
+starfish must be in your PATH (e.g. 'conda activate starfish'), and so must
+foldseek, which is installed separately (see docs/installation.md).
 
   -T, --threads INT   number of threads to use. Default: 2
   -o, --outdir DIR    directory to run the tutorial in. Must not exist yet,
