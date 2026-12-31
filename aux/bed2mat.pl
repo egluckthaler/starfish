@@ -13,7 +13,7 @@ sub usage {
 usage: neighborhoods2mat.pl [options]
 
 Required:
--b, --bed     FILE   BED file with neighborhoods (e.g., output by glofish sketch or starfish summarize)
+-b, --bed     FILE   BED file with neighborhoods (e.g., output by starfish sketch or starfish summarize)
 -t, --tag     FILE   1 column tsv with: tag of interest (corresponding to tag column in BED)
 
 Optional:

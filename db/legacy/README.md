@@ -10,8 +10,8 @@ classification step of the step-by-step tutorial up to v1.2.0.
 
 They were replaced in v2.0 by `db/captainRefs/`, built from a reference set of
 1028 captains and a phylogeny of captain diversity. `starfish annotate` now uses
-`db/captainRefs/captains.hmm` and `db/captainRefs/captainRefs.faa`, and families
-are called by phylogenetic placement with `starfish family` rather than by the
+`db/captainRefs/captainRefs_1028.hmm` and `db/captainRefs/captainRefs_1028.fasta`,
+and families are called by phylogenetic placement with `starfish family` rather than by the
 best HMM hit.
 
 They are kept here for reproducing older analyses and are not scheduled for

@@ -61,7 +61,7 @@ Required, with defaults:
 --nucmeropts        STR    options to pass to nucmer.
                            (default: '--mum')
 --deltafilteropts   STR    options to pass to delta-filter.
-                           (default: '-m')
+                           (default: '-m -l <--hsp> -i <--pid>')
 Optional:  
 --scaffolds         FILE   2 column tsv: ref contigID, query contigID. 
                            limits alignments between contigs that are known to be 

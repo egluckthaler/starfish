@@ -29,19 +29,7 @@ TIP: If you set up ```starfish```'s command auto-completion, you can use the tab
 
 *Starships* are currently classified into phylogenetic families that are named after the first element in that family to be described [Gluck-Thaler and Vogan 2024](https://academic.oup.com/nar/article/52/10/5496/7660083). Membership to a family is determined by placing a captain on the reference captain phylogeny (see ```starfish family```). Family IDs in the reference set end in "Family" (e.g., ```CephalusFamily```, or ```UndescribedFamily12``` for families without a described type element), so that they read unambiguously at the start of combined IDs such as ```CephalusFamily-sf0001```. The labels ```unassigned``` and ```no_family``` are statuses, not families, and carry no suffix. Each family is further subdivided into "subfamilies": lineages of elements within a family that share at least 80% nucleotide identity over at least 80% of the longer sequence of either the first 1000 bp downstream of the 5' terminus, the first 1000 bp of the captain nucleotide sequence or the sequence between the 5' terminus and the captain start codon (see ```starfish subfamily```). Subfamilies replace the element "naves" ("navis", singular) used in starfish v1, which were based on orthology relationships between captain YRs. Elements from the same subfamily typically have the same target site, although may carry different cargo. It is therefore useful to further group *Starships* into cargotypes based on pairwise similarities between their cargo sequences (see ```starfish cargotype``` and ```starfish group```). This lets you distinguish between elements piloted by closely related captains but that carry different cargo.
 
-| Superfamily | Family | Subfamily |
-|:---|:---|:---|
-|Starship| Phoenix | e.g., *Horizon* |
-|Starship| Hephaestus | e.g., *Mithridate* |
-|Starship| Tardis | |
-|Starship| Serenity | |
-|Starship| Prometheus | e.g., *Chrysaor* |
-|Starship| Enterprise | |
-|Starship| Galactica| e.g., *Defiant* |
-|Starship| Moya | |
-|Starship| Arwing | |
-|Starship| Voyager | e.g., *Voyager* |
-|Starship| Family 11 | |
+The families of the reference captains are listed in ```db/captainRefs/captainRefs.taxonomy.tsv```.
 
 ## Formatting requirements
 
@@ -53,7 +41,7 @@ This is generically referred to as a featureID or gene name. Gene names in GFF3 
 ```
 <nameField><geneName>
 ```
-Most commands have options to specify a character for ```separator``` as well as a string for the ```nameField```. Do not use ```:```, ```;```, or ```|``` as the separator character, and make sure it is not present in either genomeID or featureID, with the exception of files output by ```starfish annotate```. If providing GFF3 files, only features labeled as ```gene``` will be parsed and all others will be ignored. Although not recommended, it is possible for ```separator``` to appear in the ```uniqueIdentifier``` field (e.g., aspfla1_scaffold_1)
+Most commands have options to specify a character for ```separator``` as well as a string for the ```nameField```. Do not use ```:```, ```;```, or ```|``` as the separator character, and make sure it is not present in either genomeID or featureID, with the exception of files output by ```starfish annotate```. If providing GFF3 files, only features whose type matches ```--targetFeat``` (```mRNA``` by default) will be parsed and all others will be ignored. Although not recommended, it is possible for ```separator``` to appear in the ```uniqueIdentifier``` field (e.g., aspfla1_scaffold_1)
 
 ## BED file format
 
@@ -114,6 +102,8 @@ Optional:
 ```
 
 This command facilitates de novo annotating assemblies for genes of interest using the ```metaeuk easy-predict``` workflow. It will first annotate assemblies for protein coding sequences with similarity to the provided amino acid sequences. Then, it will validate the newly predicted sequences using the provided profile HMMs using ```hmmsearch```, and will retain only those sequences with a match. HMM validation is recommended to decrease the probability of false positives.
+
+The default ```--metaeukopts``` are ```-v 3 -s 7.5 -e 0.0001 --max-intron 2000 --max-seqs 300 --metaeuk-eval 0.001 --exhaustive-search 1 --metaeuk-tcov 0.25 --allow-deletion 1 --protein 1 --disk-space-limit 100G --compressed 1```. Any value given to this switch replaces all of them.
 
 NB: do NOT run this command for different genes using the same output directory. Unique output directories should be used for each gene if annotating multiple genes! Failure to do so will result in unexpected errors. 
 
@@ -247,7 +237,7 @@ Required, with defaults:
 --nucmeropts        STR    options to pass to nucmer.
                            (default: '--mum')
 --deltafilteropts   STR    options to pass to delta-filter.
-                           (default: '-m')
+                           (default: '-m -l <--hsp> -i <--pid>')
 Optional:  
 --scaffolds         FILE   2 column tsv: ref contigID, query contigID. 
                            limits alignments between contigs that are known to be 
@@ -276,7 +266,7 @@ Several hardcoded values within the command script are used to flag possible fal
 
 Checkpoint files are periodically printed out to help restart interrupted analyses. If you change ANY filtering parameters, you should remove any existing checkpoint files and restart the analysis. 
 
-The outputted BED file may contain multiple candidate 'insert' boundary features for a given element that will be compared against each other in ```flank``` or ```summarize```. Boundaries associated with putatively 'clean' target sites will have the sequence of the target site printed in their attributes column. 
+The outputted BED file may contain multiple candidate 'insert' boundary features for a given element that will be compared against each other in ```summarize```. Boundaries associated with putatively 'clean' target sites will have the sequence of the target site printed in their attributes column. 
 
 ## ```summarize```
 ```
@@ -716,13 +706,13 @@ conda create -n foldseek -c conda-forge -c bioconda foldseek=10.941cd33
 export PATH=$PATH:$(conda info --base)/envs/foldseek/bin
 ```
 
-The ProstT5 model weights are 2.25 GB and are not shipped with starfish. They are downloaded once, with foldseek itself, and the directory holding them is passed to ```--database```:
+The ProstT5 model weights are 2.25 GiB and are not shipped with starfish. They are downloaded once, with foldseek itself, and the directory holding them is passed to ```--database```:
 ```
 foldseek databases ProstT5 /path/to/prostt5 /path/to/tmp
 ```
 ```starfish structurefilter --download``` prints the same instructions.
 
-Prediction is the expensive step, at about 0.03 seconds per residue on 4 cores, so an 800 aa protein takes roughly 25 seconds and 1,000 of them take about 7 hours. Peak memory is 3 GB no matter how many sequences are predicted at once, and no GPU is needed. The predicted 3Di database is kept as ```<prefix>.structurefilter.3didb*``` so that re-running at different thresholds costs seconds instead of hours. Queries are predicted in full at any length: although ProstT5 was trained on sequences truncated to 512 aa, no truncation was observed up to 1,444 aa, and the length of each predicted 3Di sequence is checked against the length of its query anyway.
+Prediction is the expensive step, at about 0.03 seconds per residue on 4 cores, so a 900 aa protein takes roughly 25 seconds and 1,000 of them take about 7 hours. Peak memory is 3 GB no matter how many sequences are predicted at once, and no GPU is needed. The predicted 3Di database is kept as ```<prefix>.structurefilter.3didb*``` so that re-running at different thresholds costs seconds instead of hours. Queries are predicted in full at any length: although ProstT5 was trained on sequences truncated to 512 aa, no truncation was observed up to 1,444 aa, and the length of each predicted 3Di sequence is checked against the length of its query anyway.
 
 Several checks are run before the expensive step, because a run that is wrong is otherwise only discovered hours later: foldseek must be in ```PATH```; ```--database``` must hold a model file of plausible size, which catches an interrupted download; ```--reference``` must yield at least one chain with a 3Di sequence; and ```--query``` must hold amino acid sequences with unique IDs. Unless ```--noselfcheck``` is given, the amino acid sequence of the reference itself is predicted from scratch and searched against the reference structure, and must clear both thresholds. That positive control costs one prediction and catches a corrupt model file, which would otherwise return a page of plausible looking failures.
 
@@ -874,11 +864,11 @@ If the ```.cov``` file of a sample already exists, that sample is skipped, so re
 ```
 usage: starfish augment [args]
 
-de novo gene annotation with metaeuk and an amino acid database.
+de novo gene annotation with metaeuk and a profile database.
 
 Required:
 -m, --mode        STR    either 'region' or 'contig'
--d, --db          FILE   mmseqs2 amino acid database of interest.
+-d, --db          FILE   mmseqs2 profile database of interest.
 -a, --assembly    FILE   2 column tsv with: genomeID, path to assembly FASTA.
 -x, --prefix      STR    prefix for naming all output files.
 -i, --idtag       STR    string used as prefix for predicted gene featureIDs.
@@ -899,7 +889,7 @@ Required, with defaults:
 -T, --threads     INT    number of threads to use for parallel processes.
                          (default: 6)                         
 --metaeukopts     STR    options to pass to metaeuk easy-predict.
-                         (default: see -h)
+                         (default: see manual)
 
 Optional, if --mode contig:
 --bygenome               annotate all contigs from the same genome at once
@@ -914,6 +904,8 @@ Optional:
 ```
 
 This command facilitates annotating genomic regions of interest \(e.g., elements, neighbourhoods) with the ```metaeuk easy-predict``` workflow and a ```mmseqs2``` profile database of interest. The coordinates of all new sequences will be compared against existing gene annotations in the ```--bed``` tile using bedtools, such that existing annotationIDs will be given priority and any new overlapping annotations will be ignored. Otherwise, if a new gene does not overlap at all with an old gene, the new genes will be assigned a *de novo* identifier on the fly: ```<genomeID><separator><idtag><count>```.
+
+The default ```--metaeukopts``` are ```-v 3 --start-sens 1 --sens-steps 3 -s 7 -e 1 --max-intron 1000 --max-seqs 300 --metaeuk-eval 0.0001 --exhaustive-search 1 --metaeuk-tcov 0.50 --allow-deletion 1 --protein 1 --disk-space-limit 100G --remove-tmp-files 1 --compressed 1```. Any value given to this switch replaces all of them.
 
 ## ```cargo```
 ```
@@ -982,7 +974,7 @@ Optional:
 -h, --help               print more details and exit.
 ```
 
-This command will format all sequence names in the supplied fasta and GFF3 files to conform to the formatting expectations of ```starfish```: ```<genomeID><separator><featureID>```. It will optionally truncate any sequence header to 50chars or less, because headers longer than this may lead to downstream errors in some of the dependencies. Headers in fasta files, and contigIDs and gene names in GFF3 files are first checked if they already conform to expectations, and are then formatted as necessary. If <separator> characters are already present in a sequence name, they will be removed. Only ```gene``` features will be printed out to the formatted gff. As a sanity check, the format of new files are validated after printing, so they need not be checked for proper formatting again. Reformatted files have the prefix of their parent files and are printed to their the parent file's directory, with the suffix:  ```starfish_format.<file_suffix>```
+This command will format all sequence names in the supplied fasta and GFF3 files to conform to the formatting expectations of ```starfish```: ```<genomeID><separator><featureID>```. It will optionally truncate any sequence header to 50chars or less, because headers longer than this may lead to downstream errors in some of the dependencies. Headers in fasta files, and contigIDs and gene names in GFF3 files are first checked if they already conform to expectations, and are then formatted as necessary. If <separator> characters are already present in a sequence name, they will be removed. Only features whose type matches ```--targetFeat``` (```mRNA``` by default; ```all``` keeps every feature) will be printed out to the formatted gff. As a sanity check, the format of new files are validated after printing, so they need not be checked for proper formatting again. Reformatted files have the prefix of their parent files and are printed to their the parent file's directory, with the suffix:  ```starfish_format.<file_suffix>```
 
 Each genomeID can only be present once per file provided to ```--fasta``` file, and multiple fasta path files may be provided \(e.g., in the case where both protein fastas and assembly fastas need to be re-formatted\).
 
@@ -1089,7 +1081,7 @@ This command facilitates alignment generation and visualization for assessing el
 
 ```--mode all``` comparisons of ```--type element``` visualize a target element with extend boundaries against its query element
 
-```--mode regions``` visualize comparisons of element haplotypes-empty haplotypes for all element haplotypes in homologous genomic regions that also have at least 1 empty haplotype. For each homologous region group, the empty region on the longest contig will be selected to serve as the visualization subject (prioritizing those with validated insertion sites). 
+```--mode regions``` visualize comparisons between element and empty region genotypes, for all element genotypes in homologous genomic regions that also have at least 1 empty genotype. For each homologous region group, the empty region on the longest contig will be selected to serve as the visualization subject (prioritizing those with validated insertion sites). 
 
 Any element may be aligned to any insertion site present in ```--stats``` using ```--mode pairwise```. If you want to align multiple specific queries and subjects, subset ```--bed``` to contain only the query elements of interest and use ```--mode all```
 
@@ -1121,11 +1113,11 @@ Required, with defaults:
 Required, if --mode region or element:
 -A, --aligner       STR    aligner to use, either 'nucmer' or 'minimap2'.
 --nucmeropts        STR    options to pass to nucmer.
-                           (default: \'--mum\')
+                           (default: '--mum')
 --deltafilteropts   STR    options to pass to delta-filter.
-                           (default: \'-m -l 1000 -i 90\')
+                           (default: '-m -l 1000 -i 90')
 --minimapopts       STR    options to pass to minimap2.
-                           (default: \'-x asm20 -N 0 -c\')
+                           (default: '-x asm20 -N 0 -c')
 
 Required, if --mode region (all output by starfish dereplicate):
 -r, --regions       FILE   regions.txt file.
@@ -1147,7 +1139,7 @@ Optional:
 --targetFeat        STR    feature to parse from GFF file
                            (required if --gff; default: mRNA)
 --gc                FILE   BED file with GC content per contig.
-                           (e.g., output by /utils/seq-gc.sh)
+                           (e.g., output by aux/seq-gc.sh)
 --tags              FILE   2 column tsv: geneID, gene tag.
                            (tags in --bed have priority)
 --dedup                    only visualize non-redundant empty region genotypes.
@@ -1160,7 +1152,7 @@ Optional:
 -h, --help                 print more details and exit.
 ```
 
-This command facilitates the generation of synteny plots using either ```nucmer``` or ```minimap2``` and ```gggenomes```. It accepts three different types of input data: ```--mode region-aligner``` for homologous genomic regions, ```--mode element-aligner``` for a custom list of elements, and ```--mode schematic``` for individual elements. A 'best guess' dimension for the .svg and .png output files will be determined based on the number of elements and element length. If this best guess results in a wonky figure, or if you want to change any aspect of the generated synteny plot *post hoc*, edit the .R script that is printed out and execute it directly from the commandline rather than running this command again.
+This command facilitates the generation of synteny plots using either ```nucmer``` or ```minimap2``` and ```gggenomes```. It accepts three different types of input data: ```--mode region``` for homologous genomic regions, ```--mode element``` for a custom list of elements, and ```--mode schematic``` for individual elements. A 'best guess' dimension for the .svg and .png output files will be determined based on the number of elements and element length. If this best guess results in a wonky figure, or if you want to change any aspect of the generated synteny plot *post hoc*, edit the .R script that is printed out and execute it directly from the commandline rather than running this command again.
 
 Note: base ```R``` with the ```gggenomes``` package must be installed and accessible from commandline. Extensive benchmarking of ```minimap2``` has revealed known issues regarding its chaining algorithm, which frequenctly results in missing alignments. We recommend using ```--aligner nucmer``` for this reason. 
 
@@ -1197,7 +1189,7 @@ Required, with defaults:
 --color2          HEX    hexcode of insert and flank elements.
                          (without leading '#'; default: ff264e)
 --color3          HEX    hexcode of extend elements.
-                         (without leading '#'; default: ff264e)
+                         (without leading '#'; default: fc869c)
 
 Optional:
 --force                  force all steps even if output already exists.

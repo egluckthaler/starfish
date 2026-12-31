@@ -24,7 +24,7 @@ Optional:
 /;
 	if (not defined $message) {
 		$message = qq/
-This script is meant to patch a temporary bug in glofish consolidate where concatenated
+This script is meant to patch a temporary bug in starfish consolidate where concatenated
 sequence IDs sometimes have the same sequence ID specified multiple times. If no --fields
 are specificied, attempts sequence ID editing on each line\n\n/;
 	} else {

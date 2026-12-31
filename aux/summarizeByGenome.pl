@@ -25,8 +25,10 @@ Optional:
 /;
 	if (not defined $message) {
 		$message = qq/
-For each familyID in --family, this script will summarize the number of starships per
-genome that are in single copy, multi copy, or absent. Prints to STDOUT. \n\n/;
+For each genome in --assembly, this script will summarize the number of starships, their
+total length and the fraction of the genome they make up, ignoring nested starships. If
+--gff is provided, will also summarize the number and fraction of genes found in
+starships. Prints to STDOUT. \n\n/;
 	} else {
 		$message = "$message\nuse -h for more details\n\n" ;
 	}	

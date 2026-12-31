@@ -51,13 +51,13 @@ Required, if --mode regions:
 
 Required if --aligner mafft, with defaults:
 --mafftopts         STR    options to pass to mafft.
-                           (default: \\'--auto\\')
+                           (default: '--auto')
 
 Required if --aligner nucmer, with defaults:
 --nucmeropts        STR    options to pass to nucmer.
-                           (default: \\'--mum\\')
+                           (default: '--mum')
 --deltafilteropts   STR    options to pass to delta-filter.
-                           (default: \\'-m -l 1000 -i 90\\')
+                           (default: '-m -l 1000 -i 90')
 --color1            HEX    hexcode of query element contig.
                            (without leading '#'; default: b3b1b2)
 --color2            HEX    hexcode of subject element\/empty site contig.
