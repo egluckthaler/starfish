@@ -27,7 +27,7 @@ TIP: If you set up ```starfish```'s command auto-completion, you can use the tab
 
 ## *Starship* classification framework
 
-*Starships* are currently classified into phylogenetic families that are named after the first element in that family to be described [Gluck-Thaler and Vogan 2024](https://academic.oup.com/nar/article/52/10/5496/7660083). Membership to a family is determined by placing a captain on the reference captain phylogeny (see ```starfish family```). Family IDs in the reference set end in "Family" (e.g., ```CephalusFamily```, or ```UndescribedFamily12``` for families without a described type element), so that they read unambiguously at the start of combined IDs such as ```CephalusFamily-sf0001```. The labels ```unassigned``` and ```no_family``` are statuses, not families, and carry no suffix. Each family is further subdivided into "subfamilies": lineages of elements within a family that maintain approximately 80% nucleotide identity across 100% of the length of their mobilisation component, i.e., the captain and its termini (see ```starfish subfamily```). Subfamilies replace the element "naves" ("navis", singular) used in starfish v1, which were based on orthology relationships between captain YRs. Elements from the same subfamily typically have the same target site, although may carry different cargo. It is therefore useful to further group *Starships* into cargotypes based on pairwise similarities between their cargo sequences (see ```starfish cargotype``` and ```starfish group```). This lets you distinguish between elements piloted by closely related captains but that carry different cargo.
+*Starships* are currently classified into phylogenetic families that are named after the first element in that family to be described [Gluck-Thaler and Vogan 2024](https://academic.oup.com/nar/article/52/10/5496/7660083). Membership to a family is determined by placing a captain on the reference captain phylogeny (see ```starfish family```). Family IDs in the reference set end in "Family" (e.g., ```CephalusFamily```, or ```UndescribedFamily12``` for families without a described type element), so that they read unambiguously at the start of combined IDs such as ```CephalusFamily-sf0001```. The labels ```unassigned``` and ```no_family``` are statuses, not families, and carry no suffix. Each family is further subdivided into "subfamilies": lineages of elements within a family that share at least 80% nucleotide identity over at least 80% of the longer sequence of either the first 1000 bp downstream of the 5' terminus, the first 1000 bp of the captain nucleotide sequence or the sequence between the 5' terminus and the captain start codon (see ```starfish subfamily```). Subfamilies replace the element "naves" ("navis", singular) used in starfish v1, which were based on orthology relationships between captain YRs. Elements from the same subfamily typically have the same target site, although may carry different cargo. It is therefore useful to further group *Starships* into cargotypes based on pairwise similarities between their cargo sequences (see ```starfish cargotype``` and ```starfish group```). This lets you distinguish between elements piloted by closely related captains but that carry different cargo.
 
 | Superfamily | Family | Subfamily |
 |:---|:---|:---|
@@ -236,7 +236,7 @@ Required, with defaults:
                            (in bp; default: 1000)
 --insertcov         FLT    max perc coverage of an insert in an empty contig.
                            (default: 0.25)
---flankcov          FLT    max perc coverage of an up- to a downstream region.
+--updowncov         FLT   max perc coverage of an up- to a downstream region.
                            (default: 0.25)
 --blastopts         STR    options to pass to blastn.
                            (default: '-task dc-megablast -evalue 0.0001
@@ -246,6 +246,13 @@ Required, with defaults:
 --deltafilteropts   STR    options to pass to delta-filter.
                            (default: '-m')
 Optional:  
+--scaffolds         FILE   2 column tsv: ref contigID, query contigID. 
+                           limits alignments between contigs that are known to be 
+                           homologous. useful for decreasing false positive rate 
+                           if contigs have been previously mapped to each other 
+                           e.g. with RagTag. WARNING: only the contigs listed in 
+                           this file will be considered valid comparisons for a 
+                           given ref-query
 -t, --taxonomy      FILE   3 column tsv: genome code, taxID to include in 
                            alignments, taxID to exclude from alignments.
                            (or '.' instead of taxID if not required)
@@ -259,7 +266,7 @@ For each possible alignment between two different genomes for a given element, t
 To reduce the risk of false positives, several filtering steps are implemented:
 1. Any pair of boundaries whose length falls outside the range of ```--length``` is removed
 2. Any alignment with less than ```--pid``` percent identity and ```--hsp``` alignment length is ignored
-3. Any pair of boundaries whose upstream and downstream flanking sequences align over at least ```--flankcov``` of their length is removed. Helps avoid false boundaries identified when the same TE flanking a captain. 
+3. Any pair of boundaries whose upstream and downstream flanking sequences align over at least ```--updowncov``` of their length is removed. Helps avoid false boundaries identified when the same TE flanking a captain. 
 4. Any pair of boundaries whose sequence aligns over at least ```--insertcov``` of its length to the contig containing a candidate insertion site is removed. Helps avoid recovering element fragments instead of actual elements. 
 
 Several hardcoded values within the command script are used to flag possible false positives in the outputted .stats file based on the expected minimum and maximum length of the direct repeats, the maximum length of an empty site, the minimum and maximum lengths of predicted elements, and the maximum distance between the captain start codon and the 5' end of the element (a warning is printed when the captain lies more than 3000 bp from the 5' end). You should never have to edit these, but if you want to, they are located at the top of the command script. 
@@ -285,7 +292,7 @@ Required, with defaults:
                          (default: '_')
 
 Optional:
--S, --stats       FILE   stats.txt file.
+-S, --stats       FILE   insert.stats file.
                          (output by starfish insert)
 -f, --flank       FILE   singleDR.stats file.
                          (output by starfish flank)
@@ -313,12 +320,17 @@ assign captains to families by phylogenetic placement on a reference tree.
 
 Required:
 -q, --query       FILE   FASTA file of captain amino acid sequences.
+                         (not needed with --reclassify)
 -x, --prefix      STR    prefix for naming all output files.
 -o, --outdir      DIR    output directory.
 
 Required, with defaults:
 -r, --refdir      DIR    directory with the captain reference set.
                          (default: <starfish>/db/captainRefs)
+-t, --taxonomy    FILE   2 column tsv: reference captainID, familyID. Overrides
+                         the reference set's own taxonomy file, so that captains
+                         can be re-called under updated family names without
+                         editing the reference set.
 -l, --minLWR      FLT    minimum likelihood weight needed to call a family.
                          (default: 0.9)
 -c, --minCov      FLT    minimum fraction of reference alignment columns a
@@ -328,25 +340,21 @@ Required, with defaults:
 -T, --threads     INT    number of threads to use for parallel processes.
                          (default: 6)
 
-Optional:
---noFamilyLabel   STR    label the reference set uses for captains in no family.
-                         (default: no_family)
---graft                  also write <prefix>.placed.newick, the reference tree
-                         with queries grafted onto their best placements.
--t, --taxonomy    FILE   2 column tsv: reference captainID, familyID. Overrides
-                         the reference set's own taxonomy file, so that captains
-                         can be re-called under updated family names without
-                         editing the reference set.
---reclassify             skip alignment and placement and re-call families from
-                         the placements in --jplace, using the taxonomy in
-                         --taxonomy or --refdir. Does not need --query.
--j, --jplace      FILE   <prefix>.jplace file of a previous run. Only with
-                         --reclassify.
+Required, if --reclassify:
+-j, --jplace      FILE   <prefix>.jplace file of a previous run.
 -p, --placementData FILE
                          <prefix>.placementData.tsv file of that same run.
                          Carries over each query's alignment coverage and
-                         bootstrap replicates. Only with --reclassify; if
-                         omitted, neither is reported.
+                         bootstrap replicates. If omitted, neither is reported.
+
+Optional:
+--noFamilyLabel   STR    label the reference set uses for captains in no family.
+                         (default: no_family)
+--reclassify             skip alignment and placement and re-call families from
+                         the placements in --jplace, using the taxonomy in
+                         --taxonomy or --refdir. Does not need --query.
+--graft                  also write <prefix>.placed.newick, the reference tree
+                         with queries grafted onto their best placements.
 --graftEach              also write <prefix>.placedTrees/, one tree per query,
                          each holding the reference tree and that query alone.
                          Writes one file of roughly the reference tree's size
@@ -526,7 +534,7 @@ Optional:
 -h, --help                 print more details and exit.
 ```
 
-Subfamilies are lineages of elements within a family that maintain approximately 80% nucleotide identity across 100% of the length of their mobilisation component (the captain and its termini). This command does not assign subfamilies itself: it measures pairwise nucleotide identity and coverage between elements of the same family, and writes those measurements for a grouping tool (e.g., ```starfish group```) to cluster. Subfamilies delimited this way are groups that satisfy the 80:80 criterion; they are not constrained to be monophyletic on the captain phylogeny, and should not be described as such.
+Subfamilies are lineages of elements within a family that share at least 80% nucleotide identity over at least 80% of the longer sequence of either the first 1000 bp downstream of the 5' terminus, the first 1000 bp of the captain nucleotide sequence or the sequence between the 5' terminus and the captain start codon. This command does not assign subfamilies itself: it measures pairwise nucleotide identity and coverage between elements of the same family, and writes those measurements for a grouping tool (e.g., ```starfish group```) to cluster. Subfamilies delimited this way are groups that satisfy the 80:80 criterion; they are not constrained to be monophyletic on the captain phylogeny, and should not be described as such.
 
 The ```--region``` options are three homologous stretches of the mobilisation component, any of which may be used to delimit subfamilies:
 
@@ -776,6 +784,65 @@ This command annotates genomic regions that are or most likely have been element
 
 First, the flanking regions of all unaffiliated captain genes in ```--target``` will be progressively aligned to the flanking regions of known captains with either an 'insert' or 'flank' boundary in ```--query```. Alignments begin ```--upstream``` bp from the 5' end of the captain-coding genes, and only captains part of the same homologous group in the ```--group``` file will be compared to each other. The script will progressively align HSPs starting from the target captain's 5' upstream and moving in the 3' downstream direction until a gap greater than ```--gap``` is encountered between adjacent HSPs. Captains nested within known elements are not aligned, even if present in ```--target```: this often leads to false positive boundary estimates
 
+## ```coverage```
+```
+usage: starfish coverage [args]
+
+map short reads to a reference element library.
+
+Required:
+-m, --mode        STR    read library type, either 'paired' or 'single'.
+-r, --reads       FILE   2 or 3-column tsv: sampleID, read fastq1, read fastq2 if
+                         --mode paired
+-l, --lib         FILE   nucleotide fasta file of full length reference element(s).
+                         Reads are mapped to each element separately, so a read
+                         similar to several elements counts towards each of them.
+-x, --prefix      STR    prefix for naming all output files.
+-o, --outdir      DIR    output directory.
+
+Required, with defaults:
+-d, --mindepth    INT    minimum read depth to consider a position as covered
+                         (default: 5)
+-a, --aligner     STR    alignment software to use, 'minimap2' or 'strobealign'
+                         (default: strobealign)
+-B, --batch_size  INT    number of elements to map to in parallel.
+                         (default: 10)
+-T, --threads     INT    number of threads to use for alignment and samtools jobs,
+                         split evenly across the --batch_size processes.
+                         (default: 1)
+--minimapopts     STR    options to pass to minimap2
+                         (default: '-ax sr')
+--strobeopts      STR    options to pass to strobealign
+                         (default: '-N 0 -U')
+--filter          FLAG   filter BAM files before coverage calculation
+                         (default: off)
+--mapq            INT    minimum mapping quality for filtered reads
+                         (default: 10)
+--flags           STR    SAM flags to filter with --filter, comma-separated:
+                         F<INT> excludes and f<INT> requires reads with that flag
+                         (default: 'F4,F256')
+
+Optional:
+-c, --clean              remove all intermediate mapping files
+-h, --help               print more details and exit.
+```
+
+This command calculates how much of each element in a reference library is covered by short reads, which is useful for finding elements in genomes that have reads but no assembly. Reads from each sample in ```--reads``` are mapped to each element in ```--lib``` with either ```strobealign``` or ```minimap2```, and read depth is calculated at each position with ```bedtools genomecov```.
+
+Reads are mapped to each element separately, so a read similar to several elements counts towards each of them, and run time grows with the number of elements. Mappings can be filtered by mapping quality and SAM flags before coverage is calculated by providing ```--filter```, along with ```--mapq``` and ```--flags```.
+
+One ```.cov``` file is written per sample, formatted as follows:
+
+| Column | Content |
+|:---|:---|
+|1|sampleID|
+|2|elementID|
+|3|element length|
+|4|fraction of the element covered by at least ```--mindepth``` reads|
+|5|average depth: the summed depth of positions covered by at least ```--mindepth``` reads, divided by element length|
+
+If the ```.cov``` file of a sample already exists, that sample is skipped, so remove it before running the command again with different parameters.
+
 ## ```augment```
 ```
 usage: starfish augment [args]
@@ -876,7 +943,7 @@ Required, with defaults:
 -n, --nameField   STR    GFF attribute field where features are named.
                          (default: 'Name=')
 --targetFeat      STR    feature to parse from GFF file
-                         (default: mRNA)
+                         (default: mRNA; 'all' for all features)
 
 Optional:
 --check                  check file formatting and skip reformatting
@@ -897,7 +964,8 @@ Finally, this script will also remove any ```:```, ```;``` or ```|``` present in
 ```
 usage: starfish format-ncbi [args]
 
-format ncbi assemblies and assign genomeIDs.
+format ncbi assemblies and assign genomeIDs. it's recommended to run the 
+more comprehensive 'starfish format' after this step.
  
 Required:
 -r, --report      FILE   an ncbi genome report file.
@@ -947,8 +1015,6 @@ Required, with defaults:
                            (default: 100000)
 
 Required, if --mode all/pairwise and --type empty:
--f, --flank         FILE   singleDR.stats file.
-                           (output by starfish flank)
 -S, --stats         FILE   named.stats file.
                            (output by starfish summarize)
 
@@ -962,13 +1028,13 @@ Required, if --mode regions:
 
 Required if --aligner mafft, with defaults:
 --mafftopts         STR    options to pass to mafft.
-                           (default: \'--auto\')
+                           (default: '--auto')
 
 Required if --aligner nucmer, with defaults:
 --nucmeropts        STR    options to pass to nucmer.
-                           (default: \'--mum\')
+                           (default: '--mum')
 --deltafilteropts   STR    options to pass to delta-filter.
-                           (default: \'-m -l 1000 -i 90\')
+                           (default: '-m -l 1000 -i 90')
 --color1            HEX    hexcode of query element contig.
                            (without leading '#'; default: b3b1b2)
 --color2            HEX    hexcode of subject element/empty site contig.
@@ -977,6 +1043,10 @@ Required if --aligner nucmer, with defaults:
                            (without leading '#'; default: b3b1b2)
 --color4            HEX    hexcode of elements.
                            (without leading '#'; default: ff264e)
+
+Required, if --mode all/pairwise, --type empty and flank boundaries present:
+-f, --flank         FILE   singleDR.stats file.
+                           (output by starfish flank)
 
 Optional:
 --tags                     print gene tags in the BED file as gene labels.
