@@ -1,6 +1,10 @@
 Bootstrap: docker
 From: quay.io/centos/centos:stream9
 
+# the starfish version to install. The default is the newest version; to choose one, add: --build-arg VERSION=2.0.0
+%arguments
+    VERSION=*
+
 %post
     # Update and install necessary packages
     yum -y update
@@ -22,7 +26,7 @@ From: quay.io/centos/centos:stream9
     # Install your Conda package
     conda create -y -n starfish python=3.8
     source activate starfish
-    conda install -y -c egluckthaler starfish || { echo "starfish package not found in egluckthaler channel"; exit 1; }
+    conda install -y -c egluckthaler "starfish={{ VERSION }}" || { echo "starfish {{ VERSION }} package not found in egluckthaler channel"; exit 1; }
 
 %environment
     export PATH="/opt/conda/envs/starfish/bin:/opt/conda/bin:$PATH"
