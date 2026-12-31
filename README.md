@@ -19,7 +19,7 @@
 
 The ```starfish``` workflow is organized into three main modules: Gene Finder, Element Finder, and Region Finder. Each has dedicated commands that are typically run sequentially. Auxiliary commands that provide additional utilities and generate visualizations are also available through the commandline. Several useful stand-alone scripts are located in the `aux/` directory. 
 
-```starfish``` classifies elements at three levels. `starfish family` assigns captains to families by placing them on the reference captain phylogeny. `starfish subfamily`, followed by `starfish group`, compares parts of the mobilisation components of elements within each family, then clusters elements sharing ≥80% nucleotide identity over ≥80% of the longer sequence into subfamilies. `starfish cargotype`, followed by `starfish group`, compares full-length cargo sequences among elements within each subfamily, then clusters elements sharing ≥80% nucleotide identity over ≥80% of the longer sequence into cargotypes. See the [manual](docs/manual.md) for details.
+```starfish``` classifies elements at three levels. `starfish family` assigns captains to families by placing them on the reference captain phylogeny. `starfish subfamily`, followed by `starfish group`, compares parts of the 5' terminal regions of elements within each family, then clusters elements sharing ≥80% nucleotide identity over ≥80% of the longer sequence into subfamilies. `starfish cargotype`, followed by `starfish group`, compares full-length cargo sequences among elements within each subfamily, then clusters elements sharing ≥80% nucleotide identity over ≥80% of the longer sequence into cargotypes. See the [manual](docs/manual.md) for details.
 
 <img
   src="/assets/starfishWorkflow_v1.1.png"

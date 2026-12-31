@@ -220,7 +220,7 @@ element_finder(){
     grep -P '\tcap\t' elementFinder/macpha6.elements.bed | cut -f4,7 > elementFinder/macpha6.cap2ship.txt
     "$STARFISHDIR/aux/searchReplace.pl" --strict -i elementFinder/macpha6_tyr.family.txt -r elementFinder/macpha6.cap2ship.txt > elementFinder/macpha6_elements.family.txt
 
-    # measure pairwise identity and coverage across the mobilisation component of each element.
+    # measure pairwise identity and coverage across the 5' terminal region of each element.
     # --region downstream compares the first 1kb downstream of the 5' terminus; --region captain
     # (the only option for captains with no element boundaries) and --region spacer are alternatives
     sf subfamily subfamily -T "$THREADS" -b elementFinder/macpha6.elements.bed -a ome2assembly.txt -f elementFinder/macpha6_elements.family.txt -r downstream -x macpha6 -o elementFinder/

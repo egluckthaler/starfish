@@ -491,7 +491,7 @@ As of v2.0, ```sim``` is no longer listed in ```starfish```'s usage, because cap
 ```
 usage: starfish subfamily [args]
 
-calculate pairwise similarity between the mobilisation components of elements.
+calculate pairwise similarity between the 5' terminal regions of elements.
 
 Required:
 -b, --bed           FILE   BED file with feature coordinates of mobile elements.
@@ -499,7 +499,7 @@ Required:
 -a, --assembly      FILE   2 column tsv: genomeID, path to assembly FASTA.
 -f, --family        FILE   2 column tsv: elementID or captainID, familyID.
                            (e.g., the .family.txt file output by starfish family)
--r, --region        STR    region of the mobilisation component to compare,
+-r, --region        STR    part of the 5' terminal region to compare,
                            either 'downstream', 'captain' or 'spacer'.
                            'downstream': the first --length bp downstream of
                            the 5' terminus, i.e., the first --length bp inside
@@ -536,7 +536,7 @@ Optional:
 
 Subfamilies are lineages of elements within a family that share at least 80% nucleotide identity over at least 80% of the longer sequence of either the first 1000 bp downstream of the 5' terminus, the first 1000 bp of the captain nucleotide sequence or the sequence between the 5' terminus and the captain start codon. This command does not assign subfamilies itself: it measures pairwise nucleotide identity and coverage between elements of the same family, and writes those measurements for a grouping tool (e.g., ```starfish group```) to cluster. Subfamilies delimited this way are groups that satisfy the 80:80 criterion; they are not constrained to be monophyletic on the captain phylogeny, and should not be described as such.
 
-The ```--region``` options are three homologous stretches of the mobilisation component, any of which may be used to delimit subfamilies:
+The ```--region``` options are three homologous stretches of the 5' terminal region, any of which may be used to delimit subfamilies:
 
 - ```downstream```: the first ```--length``` bp downstream of the 5' terminus, i.e., the first ```--length``` bp inside the element, starting at the element boundary that lies upstream of the captain. Elements shorter than ```--length``` bp are not compared.
 - ```captain```: the first ```--length``` bp of the captain coding region, starting at its start codon. Genomic DNA is used, so any introns are included. Captains shorter than ```--length``` bp are not compared. This is the only option available for captains that have no element boundaries.

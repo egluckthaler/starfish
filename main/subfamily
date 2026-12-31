@@ -16,7 +16,7 @@ sub usage {
 	my $usage = qq/
 usage: starfish subfamily [args]
 
-calculate pairwise similarity between the mobilisation components of elements.
+calculate pairwise similarity between the 5' terminal regions of elements.
 
 Required:
 -b, --bed           FILE   BED file with feature coordinates of mobile elements.
@@ -24,7 +24,7 @@ Required:
 -a, --assembly      FILE   2 column tsv: genomeID, path to assembly FASTA.
 -f, --family        FILE   2 column tsv: elementID or captainID, familyID.
                            (e.g., the .family.txt file output by starfish family)
--r, --region        STR    region of the mobilisation component to compare,
+-r, --region        STR    part of the 5' terminal region to compare,
                            either 'downstream', 'captain' or 'spacer'.
                            'downstream': the first --length bp downstream of
                            the 5' terminus, i.e., the first --length bp inside
@@ -131,7 +131,7 @@ main: {
 	###############################
 
 		$datestring = localtime();
-		print "[$datestring] parsing the '$opts{'region'}' region of the mobilisation component of each element..\n";
+		print "[$datestring] parsing the '$opts{'region'}' part of the 5' terminal region of each element..\n";
 
 		# structured: {elementID} = [captainID, familyID, status, reason, sequence]
 		my ($element2region) = Parse_region_sequence($unitCoords, $starshipFeatures, $id2sequence, $id2family, $opts{'region'}, $opts{'length'}, $opts{'minlength'});
