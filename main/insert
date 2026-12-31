@@ -623,7 +623,8 @@ sub  Remove_redundant_boundaries {
 		foreach my $regionID (keys %{$starships->{$contigID}}) {
 			foreach my $featureID (keys %{$starships->{$contigID}->{$regionID}}) {
 				if (exists $boundaries->{$featureID}) { # if this is a candidate captain sequence
-					foreach my $emptyContigID (keys %{$boundaries->{$featureID}}) {
+					# examine empty sites from greatest to least flank coverage, with ties broken by contigID, so that the same sites are always retained
+					foreach my $emptyContigID (sort { $boundaries->{$featureID}->{$b}->[6] <=> $boundaries->{$featureID}->{$a}->[6] || ncmp($a, $b) } keys %{$boundaries->{$featureID}}) {
 						my ($elementBegin, $elementEnd, $elementStrand, $emptyBegin, $emptyEnd, $emptyStrand, $flankCoverage) = @{$boundaries->{$featureID}->{$emptyContigID}};
 
  						# remove redundant insertion sites using observed hash

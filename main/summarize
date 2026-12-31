@@ -778,31 +778,37 @@ sub Parse_closest_boundaries {
 		my ($capBegin, $capEnd, $capStrand) = @{$captains->{$captainID}};
 
 		# Sanity check: make sure that the boundaries flank the captain sequence (useful for potentially filtering out spurious extend boundaries)
-		my $distance;
+		my ($distance, $length);
 		if ($upStrand eq '+') {
 			if (($capBegin >= $upEnd )&& ($capBegin <= $downBegin)) {
 				$distance = $capBegin - $upEnd + 1;
+				$length = $downEnd - $upBegin + 1;
 			} else {
 				return("NA", "NA");
 			}
 		} else {
 			if (($capBegin <= $upBegin )&& ($capBegin >= $downEnd)) {
 				$distance = $upBegin - $capEnd + 1;
+				$length = $upEnd - $downBegin + 1;
 			} else {
 				return("NA", "NA");
 			}
 		}
 
-		# doesn't matter if boundaries with same distance to cap overwrite each other; they are all of the same boundary type
-		# and we are only interested in a one that is closest, not necessarily how many features give the longest lengths
-		push @{$distances{$distance}}, $upBoundary, $downBoundary;
+		# boundaries with the same distance to cap are all of the same boundary type, so keep track of element length to decide between them
+		push @{$distances{$distance}{$length}{$upBoundary}}, $upBoundary, $downBoundary;
 	}
 	
 	# now return the pair of boundaries that give the element with upstream boundary closest to the captain
 	# by only iterating through the shortest distance
+	# if multiple pairs are equally close, return the pair that gives the longest element, with any remaining ties broken by featureID
 	foreach my $distance (sort { $a <=> $b } keys %distances) {
-		my ($closestUp, $closestDown) = @{$distances{$distance}};
-		return($closestUp, $closestDown);
+		foreach my $length (sort { $b <=> $a } keys %{$distances{$distance}}) {
+			foreach my $upBoundary (nsort keys %{$distances{$distance}{$length}}) {
+				my ($closestUp, $closestDown) = @{$distances{$distance}{$length}{$upBoundary}};
+				return($closestUp, $closestDown);
+			}
+		}
 	}
 }
 
