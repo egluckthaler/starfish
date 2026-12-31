@@ -27,7 +27,7 @@ The ```starfish``` workflow is organized into three main modules: Gene Finder, E
 
 ## What's new in v2.0
 
-* *Starships* are now classified into families, subfamilies and cargotypes with three new commands. `starfish family` places captains on a reference phylogeny of 1,028 captains, replacing the HMM search. `starfish subfamily` replaces naves, and `starfish cargotype` replaces k-mer haplotypes.
+* *Starships* are now classified into families, subfamilies and cargotypes with three new commands. `starfish family` places captains on a reference phylogeny of 1,028 captains, replacing the HMM search. `starfish subfamily` replaces naves, and `starfish cargotype` replaces k-mer based haplotypes with nucleotide-based comparisons.
 * `starfish group` now groups elements by average linkage on an explicit criterion of 80% identity over 80% of the longer sequence. It reads the `.pairs.tsv` output of `starfish subfamily` and `starfish cargotype`, and no longer reads `.sim` files.
 * `starfish structurefilter` is a new optional command that filters candidate proteins by structural similarity to a reference structure. It needs `foldseek`, which is [installed separately](docs/installation.md#additional-dependencies).
 * The default minimum element length is now 6 kb instead of 15 kb in `starfish insert` and `starfish extend`.
