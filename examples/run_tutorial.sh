@@ -57,6 +57,11 @@ section(){
 # Printed lines are matched anywhere in the named log; counts must match exactly.
 
 EXPECT_ANNOTATE="found 1 new tyr genes and 11 tyr genes that overlap with 13 existing genes"
+EXPECT_CONSOLIDATE_NEW="mp247_tyr12"               # genes in the consolidated gff that are not in the original gffs
+EXPECT_SPLIT_CAPTAIN="mp040_03078"                 # existing gene with the largest overlap with a tyr that spans 2 existing genes
+EXPECT_CONSOLIDATE_PROTEINS=">g_tyr1 MNEW >g_1 MOLD >g_2 MOLD"
+EXPECT_CONSOLIDATE_ANNOTATIONS="g_tyr1:FAM:newF g_1:EMAP:old1,new1 g_1:FAM:newF g_1:PFAM:oldP g_2:EMAP:old2"
+EXPECT_CONSOLIDATE_UNPAIRED="please provide a file to --oldProtein"
 EXPECT_SKETCH="found 12 neighborhoods containing input query genes"
 EXPECT_INSERT="found element boundaries and insertion sites for 7 tyr captains out of 12 input captains"
 EXPECT_INSERT_ROUND2="found 0 tyr captains with candidate insertion site boundaries"
@@ -117,6 +122,7 @@ main(){
         element_finder
         region_finder
         coverage_test
+        consolidate_test
         structurefilter_test
     else
         [[ -d "$OUTDIR" ]] || die "$OUTDIR does not exist, nothing to check"
@@ -312,6 +318,22 @@ coverage_test(){
     rm -f coverage/sim.*.fq
 }
 
+## starfish consolidate
+# The tutorial only consolidates gffs, so test proteins and annotations on a small example:
+# gene 1 is in both files, gene 2 only in the old files, and tyr1 only in the new files
+consolidate_test(){
+    section "Consolidate test"
+    mkdir consolidate
+    printf '>g_1\nMOLD\n>g_2\nMOLD\n' > consolidate/old.faa
+    printf '>g_1\nMNEW\n>g_tyr1\nMNEW\n' > consolidate/new.faa
+    printf 'g_1\tEMAP\told1\ng_1\tPFAM\toldP\ng_2\tEMAP\told2\n' > consolidate/old.txt
+    printf 'g_1\tEMAP\tnew1\ng_1\tEMAP\told1\ng_1\tFAM\tnewF\ng_tyr1\tFAM\tnewF\n' > consolidate/new.txt
+    sf consolidate_test consolidate -o consolidate/ -p consolidate/old.faa -P consolidate/new.faa -a consolidate/old.txt -A consolidate/new.txt
+
+    # a new file without its matching old file must stop with an error status
+    starfish consolidate -o consolidate/ -P consolidate/new.faa > logs/consolidate_unpaired.log 2>&1 && die "starfish consolidate should exit with an error status when --oldProtein is missing" || true
+}
+
 ## starfish structurefilter
 # Only the sanity checks are run here: a real screen needs the 2.25 GB ProstT5
 # model weights and hours of CPU, so it is run by hand rather than in CI.
@@ -420,10 +442,23 @@ check_output(){
     # printed results
     check_line annotate "$EXPECT_ANNOTATE"
     check_line sketch "$EXPECT_SKETCH"
+    check_line consolidate_unpaired "$EXPECT_CONSOLIDATE_UNPAIRED"
     check_line insert "$EXPECT_INSERT"
     check_line insert_round2 "$EXPECT_INSERT_ROUND2"
     check_line flank "$EXPECT_FLANK"
     check_line dereplicate "$EXPECT_DEREPLICATE"
+
+    # consolidate must keep every existing gene as it is, and only add new genes that don't overlap with them
+    local congff=macpha6_tyr.filt_intersect.consolidated.gff
+    if [[ -s $congff ]]; then
+        check_value "existing genes missing or changed in $congff" 0 "$(comm -23 <(awk -F'\t' '$3 == "mRNA"' macpha6.gff3 | sort -u) <(sort -u "$congff") | wc -l)"
+        check_value "new genes in $congff" "$EXPECT_CONSOLIDATE_NEW" "$(comm -13 <(sort -u macpha6.gff3) <(sort -u "$congff") | sed -E 's/.*Name=//' | paste -sd' ')"
+    else
+        fail "missing or empty file: $congff"
+    fi
+    check_value "mp040 candidate captain" "$EXPECT_SPLIT_CAPTAIN" "$(grep '^mp040_' geneFinder/macpha6.tyr.bed | cut -f4 | paste -sd' ')"
+    check_value "consolidated proteins" "$EXPECT_CONSOLIDATE_PROTEINS" "$(paste -sd' ' consolidate/new.consolidated.faa)"
+    check_value "consolidated annotations" "$EXPECT_CONSOLIDATE_ANNOTATIONS" "$(tr '\t' ':' < consolidate/new.consolidated.txt | paste -sd' ')"
 
     # number of elements and their families
     local feat=elementFinder/macpha6.elements.ann.feat

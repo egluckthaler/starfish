@@ -41,6 +41,9 @@ Required, with defaults:
                          (default: see manual)
 --hmmsearchopts   STR    options to pass to hmmsearch.
                          (default: '--max -E 0.001')
+--minOverlap      FLT    minimum fraction of the shorter gene that must overlap
+                         to use the name of an existing gene.
+                         (default: 0.5)
 
 Optional:
 -g, --gff         FILE   2 column tsv: genome code, path to GFF.
@@ -76,6 +79,7 @@ main: {
 		'tempdir|t=s',
 		'metaeukopts=s',
 		'hmmsearchopts=s',
+		'minOverlap|minoverlap=f',
 		'noCheck|nocheck',
 		'force|f',
 		'h|help');
@@ -91,7 +95,8 @@ main: {
 
 	print "Key parameters:
 metaeuk        $opts{metaeukopts}
-hmmsearch      $opts{hmmsearchopts}\n\n";
+hmmsearch      $opts{hmmsearchopts}
+minOverlap     $opts{minOverlap}\n\n";
 
 	#########################
 	#### EXECUTE METAEUK ####
@@ -199,7 +204,9 @@ hmmsearch      $opts{hmmsearchopts}\n\n";
 	# if a gff annotation file is provided:
 	# if a newly predicted metaeuk gene overlaps with an existing predicted gene, the name of the existing gene
 	# will be lifted over, but the predicted sequence and coordinates will be derived from the metaeuk analysis
-	# if multiple predicted genes overlap with metaeuk, their featureIDs will be concatenated to form a new featureID with ':'
+	# (starfish consolidate then uses the shared name to keep the coordinates of the existing gene)
+	# if multiple existing genes overlap with a metaeuk gene, the name of the gene with the largest overlap is used
+	# if multiple metaeuk genes are assigned the same existing gene, only the longest metaeuk gene is printed
 	my ($oldOverlappingCount, $newOverlappingCount) = (0,0);
 	if (defined $opts{'gff'}) {
 		if (! -f "$opts{outdir}/$opts{prefix}.filt_intersect.fas" || ! -f "$opts{outdir}/$opts{prefix}.filt_intersect.gff" || $opts{'force'} == 1) {
@@ -219,6 +226,8 @@ hmmsearch      $opts{hmmsearchopts}\n\n";
 			# find the newly predicted genes that overlap with existing genes, and those that don't, then filter by hmm hits
 			# -wao Write the original A and B entries plus the number of base pairs of overlap between the two features. A features w/o overlap are also reported with a NULL B feature and overlap = 0.
 			# sometimes, gff files have 'region' features that mess up the intersect analysis because they represent entire contigs, so make sure you only pull out the target feature of interest from the supplied gffs
+			# -s only consider overlaps on the same strand
+			# -f -F -e the overlap must cover at least --minOverlap of either gene, which is the same as asking for it to cover --minOverlap of the shorter gene
 			print "[$datestring] lifting over names of overlapping feature from GFFs in $opts{'gff'} to metaeuk annotations with bedtools..\n";
 			system("rm $opts{outdir}/$opts{prefix}.intersect.gff") if (-f "$opts{outdir}/$opts{prefix}.intersect.gff"); # remove intersect file if it exists, because we print using '>>'
 			foreach my $gffFile (nsort keys %{$gffFiles}) {
@@ -226,7 +235,7 @@ hmmsearch      $opts{hmmsearchopts}\n\n";
 				if ((! -f "$opts{outdir}/$opts{prefix}.temp.gff") || (-z "$opts{outdir}/$opts{prefix}.temp.gff")) { die "\n\n[$datestring] error: could not parse any $opts{targetFeat} features from $gffFile, try specifying another feature type with --targetFeat\n$!\n";}
 
 				if ((-f "$opts{outdir}/$opts{prefix}.temp.gff") && (! -z "$opts{outdir}/$opts{prefix}.temp.gff")) {
-					my ($bedtoolsFailCheck) = system("bedtools intersect -a $opts{outdir}/$opts{prefix}.filt.gff -b $opts{outdir}/$opts{prefix}.temp.gff -wao >> $opts{outdir}/$opts{prefix}.intersect.gff");
+					my ($bedtoolsFailCheck) = system("bedtools intersect -a $opts{outdir}/$opts{prefix}.filt.gff -b $opts{outdir}/$opts{prefix}.temp.gff -wao -s -f $opts{minOverlap} -F $opts{minOverlap} -e >> $opts{outdir}/$opts{prefix}.intersect.gff");
 					if ($bedtoolsFailCheck != 0) { die "\n\n[$datestring] error: could not execute bedtools intersect on commandline for $opts{outdir}/$opts{prefix}.filt.gff and $gffFile, exiting..\n$!\n";}
 				}				
 			}
@@ -272,49 +281,43 @@ sub Print_overlapping_names {
 	# load up sequences
 	my ($seqs) = Fasta_hash_nospace($filteredFas);
 
-	# sanity check: verify that none of the newly predicted genes overlap with the same existing feature
-	# if multiple new metaeuk genes overlap with the same existing feature, then the existing feature is likely better quality since it is longer
-	# however, we can't really make that decision here... so let's keep the metaeuk gene IDs in that case
-	my (%newFeatureIDs, %duplicateFeatureIDs);
-	foreach my $header (keys %{$seqs}) {
+	# assign each newly predicted gene the name of the existing gene that it overlaps the most
+	# (ties are broken by sort order)
+	my (%newHeaders, %overlappingFeatures);
+	foreach my $header (nsort keys %{$seqs}) {
 		if (exists $idConversions->{$header}) {
 			my ($genomeID) = split/$SEP/, $header;
-			my @features = nsort keys %{$idConversions->{$header}};
-			my $firstFeature = shift @features;
-			my $newHeader = "${genomeID}$SEPprint${firstFeature}";
-			if (not exists $newFeatureIDs{$newHeader}) {
-				$newFeatureIDs{$newHeader} = 1;
-			} else {
-				$duplicateFeatureIDs{$newHeader} = 1;
+			my $bestFeature;
+			foreach my $featureID (nsort keys %{$idConversions->{$header}}) {
+				$bestFeature = $featureID if ((not defined $bestFeature) || $idConversions->{$header}->{$featureID} > $idConversions->{$header}->{$bestFeature});
+				$overlappingFeatures{"${genomeID}$SEPprint${featureID}"} = 1;
 			}
+			push @{$newHeaders{"${genomeID}$SEPprint${bestFeature}"}}, $header;
+			$newOverlappingCount++;
 		}
 	}
-	
+	$oldOverlappingCount = scalar keys %overlappingFeatures;
+
+	# if multiple metaeuk genes are assigned the same existing gene, only print the longest one,
+	# because starfish consolidate keeps the coordinates of the existing gene
+	my (%renamed, %skipped);
+	foreach my $newHeader (nsort keys %newHeaders) {
+		my ($longest, @others) = sort {length($seqs->{$b}) <=> length($seqs->{$a}) || ncmp($a, $b)} @{$newHeaders{$newHeader}};
+		$renamed{$longest} = $newHeader;
+		if (scalar @others > 0) {
+			$skipped{$_} = 1 foreach (@others);
+			my $datestring = localtime();
+			print "[$datestring] warning: ".(scalar(@others) + 1)." new $IDTAG genes overlap with existing gene $newHeader; keeping the sequence of $longest and leaving out ".join(", ", @others)."\n";
+		}
+	}
+
 	# change any sequenceIDs in .fas, if applicable, and print	
-	foreach my $header (keys %{$seqs}) {
-		if (exists $idConversions->{$header}) {
-			my ($genomeID) = split/$SEP/, $header;
-			
-			# original code where features were concatenated; however, this led to confusion and headaches down the road
-			#my $newHeader = "${genomeID}$SEPprint".join(":", nsort keys %{$idConversions->{$header}}); #this is where to change the character that joins up featureIDs of overlapping genes
-			
-			# instead, keep only the first feature (if multiple)
-			my @features = nsort keys %{$idConversions->{$header}};
-			my $firstFeature = shift @features;
-			my $newHeader = "${genomeID}$SEPprint${firstFeature}";
-			
-			# check that this new header (i.e., the original geneID in the user supplied annotation file) is unique
-			if (not exists $duplicateFeatureIDs{$newHeader}) {
-				print $fasOUT ">$newHeader\n$seqs->{$header}\n";
-				$oldOverlappingCount+= scalar keys %{$idConversions->{$header}};
-				$newOverlappingCount++;
-				print $idOUT "$newHeader\t$IDTAG\n"; # print out a geneID to idtag mapping file
-				print $conversionOUT "$header\t${newHeader}\n";
-			} else { # otherwise, keep the metaeukID
-				print $fasOUT ">$header\n$seqs->{$header}\n";
-				$newCount++;
-				print $idOUT "$header\t$IDTAG\n"; # print out a geneID to idtag mapping file
-			}
+	foreach my $header (nsort keys %{$seqs}) {
+		next if (exists $skipped{$header});
+		if (exists $renamed{$header}) {
+			print $fasOUT ">$renamed{$header}\n$seqs->{$header}\n";
+			print $idOUT "$renamed{$header}\t$IDTAG\n"; # print out a geneID to idtag mapping file
+			print $conversionOUT "$header\t$renamed{$header}\n";
 		} else {
 			print $fasOUT ">$header\n$seqs->{$header}\n";
 			print $idOUT "$header\t$IDTAG\n"; # print out a geneID to idtag mapping file 
@@ -332,23 +335,9 @@ sub Print_overlapping_names {
 		my ($otherInfo, $metaInfo) = split/;/, $info;
 		$metaInfo =~ m/$NAMEFIELD(.+)$/;
 		my $metaSeqID = $1;
-		if (exists $idConversions->{$metaSeqID}) { 
-			my ($genomeID) = split/$SEP/, $metaSeqID;
-
-			# original code where features were concatenated; however, this led to confusion and headaches down the road			
-			#my $newHeader = "${genomeID}$SEPprint".join(":", nsort keys %{$idConversions->{$metaSeqID}}); #this is where to change the character that joins up featureIDs of overlapping genes
-
-			# instead, keep only the first feature (if multiple)
-			my @features = nsort keys %{$idConversions->{$metaSeqID}};
-			my $firstFeature = shift @features;
-			my $newHeader = "${genomeID}$SEPprint${firstFeature}";
-
-			# check that this new header is unique
-			if (not exists $duplicateFeatureIDs{$newHeader}) {
-				print $gffOUT join("\t", $contigID, $annotator, $featureType, $begin, $end, $NULL1, $strand, $NULL2, $otherInfo).";${NAMEFIELD}$newHeader\n";
-			} else { # otherwise, keep the metaeukID info
-				print $gffOUT "$line\n";
-			}
+		next if (exists $skipped{$metaSeqID});
+		if (exists $renamed{$metaSeqID}) { 
+			print $gffOUT join("\t", $contigID, $annotator, $featureType, $begin, $end, $NULL1, $strand, $NULL2, $otherInfo).";${NAMEFIELD}$renamed{$metaSeqID}\n";
 		} else {
 			print $gffOUT "$line\n";
 		}
@@ -377,8 +366,8 @@ sub Parse_overlap_gff {
 			
 			next if ($metaSeqID eq $predSeqID);
 			
-			my ($genomeID, $featureID) = split/$SEP/, $predSeqID;
-			$idConversions{$metaSeqID}{$featureID} = 1;
+			my ($genomeID, $featureID) = split/$SEP/, $predSeqID, 2; # keep any other separators in the featureID, so the full name of the existing gene is lifted over
+			$idConversions{$metaSeqID}{$featureID} = $overlap if ((not exists $idConversions{$metaSeqID}{$featureID}) || $overlap > $idConversions{$metaSeqID}{$featureID});
 		}
 	}	
 	return(\%idConversions);	
@@ -510,6 +499,11 @@ sub Opts_check {
 		$opts->{'tempdir'} = $opts->{'outdir'};
 	} elsif (! -d $opts->{'tempdir'}) {
 		usage("\nError: the directory provided to --tempdir does not exist\n");
+	}
+	if (not defined $opts->{'minOverlap'}) {
+		$opts->{'minOverlap'} = 0.5;
+	} elsif ($opts->{'minOverlap'} <= 0 || $opts->{'minOverlap'} > 1) {
+		usage("\nError: the argument for --minOverlap must be greater than 0 and at most 1\n");
 	}
 	if (not defined $opts->{'force'}) {
 		$opts->{'force'} = 0;
