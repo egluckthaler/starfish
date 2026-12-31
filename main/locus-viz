@@ -39,11 +39,11 @@ Required, with defaults:
 Required, if --mode region or element:
 -A, --aligner       STR    aligner to use, either 'nucmer' or 'minimap2'.
 --nucmeropts        STR    options to pass to nucmer.
-                           (default: \\'--mum\\')
+                           (default: '--mum')
 --deltafilteropts   STR    options to pass to delta-filter.
-                           (default: \\'-m -l 1000 -i 90\\')
+                           (default: '-m -l 1000 -i 90')
 --minimapopts       STR    options to pass to minimap2.
-                           (default: \\'-x asm20 -N 0 -c\\')
+                           (default: '-x asm20 -N 0 -c')
 
 Required, if --mode region (all output by starfish dereplicate):
 -r, --regions       FILE   regions.txt file.
@@ -65,7 +65,7 @@ Optional:
 --targetFeat        STR    feature to parse from GFF file
                            (required if --gff; default: mRNA)
 --gc                FILE   BED file with GC content per contig.
-                           (e.g., output by \/utils\/seq-gc.sh)
+                           (e.g., output by aux\/seq-gc.sh)
 --tags              FILE   2 column tsv: geneID, gene tag.
                            (tags in --bed have priority)
 --dedup                    only visualize non-redundant empty region genotypes.

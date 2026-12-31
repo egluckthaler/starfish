@@ -68,7 +68,8 @@ Many ```starfish``` commands have dependencies that are stand-alone programs in 
 
 | Command | Dependency | Citation |
 |:---:|:---:|:---|
-|`annotate`, `augment`| `metaeuk`, `hmmer`, `bedtools` | [Karin et al. 2020](https://pubmed.ncbi.nlm.nih.gov/32245390/), [Eddy 2011](https://pubmed.ncbi.nlm.nih.gov/22039361/), [Quinlan and Hall 2010](https://pubmed.ncbi.nlm.nih.gov/20110278/) |
+|`annotate`| `metaeuk`, `hmmer`, `bedtools` | [Karin et al. 2020](https://pubmed.ncbi.nlm.nih.gov/32245390/), [Eddy 2011](https://pubmed.ncbi.nlm.nih.gov/22039361/), [Quinlan and Hall 2010](https://pubmed.ncbi.nlm.nih.gov/20110278/) |
+|`augment`| `metaeuk`, `bedtools` | [Karin et al. 2020](https://pubmed.ncbi.nlm.nih.gov/32245390/), [Quinlan and Hall 2010](https://pubmed.ncbi.nlm.nih.gov/20110278/) |
 |`insert`| `blastn`, `mummer4` | [Camacho et al. 2009](https://pubmed.ncbi.nlm.nih.gov/20003500/), [Marcais et al 2018](https://pubmed.ncbi.nlm.nih.gov/29373581/) |
 |`coverage`| `strobealign`, `minimap2`, `samtools`, `bedtools` | [Sahlin 2022](https://doi.org/10.1186/s13059-022-02831-7), [Li 2018](https://pubmed.ncbi.nlm.nih.gov/29750242/), [Danecek et al. 2021](https://pmc.ncbi.nlm.nih.gov/articles/PMC7931819/), [Quinlan and Hall 2010](https://pubmed.ncbi.nlm.nih.gov/20110278/) |
 |`family`| `epa-ng`, `gappa`, `mafft` | [Barbera et al. 2019](https://pmc.ncbi.nlm.nih.gov/articles/PMC6368480/), [Czech et al. 2020](https://pmc.ncbi.nlm.nih.gov/articles/PMC7214027/), [Katoh and Standley](https://pubmed.ncbi.nlm.nih.gov/23329690/) |

@@ -190,7 +190,7 @@ awk '{
     else if ($5 ~ /tyr|cap/) print $0 "\t255,0,0"; # Red for 'tyr' or 'cap' in column 5
     else if ($5 != ".") print $0 "\t128,0,128";   # Purple if column 5 is not '.'
     else print $0 "\t169,169,169";                # Dark gray otherwise
-}' macpha6.elements.bed > macpha6.elements.color.bed
+}' elementFinder/macpha6.elements.bed > elementFinder/macpha6.elements.color.bed
 ```
 
 once elements have been predicted, we can begin assigning them to families, subfamilies and cargotypes. *Starships* are currently classified into phylogenetic families that are named after the first element in that family to be described [Gluck-Thaler and Vogan 2024](https://academic.oup.com/nar/article/52/10/5496/7660083). Membership to a family is determined by placing a captain on the reference captain phylogeny with ```starfish family```. Each family is further subdivided into "subfamilies": lineages of elements within a family that share at least 80% nucleotide identity over at least 80% of the longer sequence of either the first 1000 bp downstream of the 5' terminus, the first 1000 bp of the captain nucleotide sequence or the sequence between the 5' terminus and the captain start codon. Subfamilies replace the element "naves" used in starfish v1. Elements from the same subfamily typically have the same target site, although may carry different cargo. It is therefore useful to further group *Starships* into cargotypes based on pairwise sequence similarity between their cargo (see ```starfish cargotype```). Here, we use a combination of families, subfamilies and cargotypes to group elements by "family-subfamily-cargotype" combinations that represent distinct types of *Starships*.

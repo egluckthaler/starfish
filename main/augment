@@ -15,11 +15,11 @@ sub usage {
 	my $usage = qq/
 usage: starfish augment [args]
 
-de novo gene annotation with metaeuk and an amino acid database.
+de novo gene annotation with metaeuk and a profile database.
 
 Required:
 -m, --mode        STR    either 'region' or 'contig'
--d, --db          FILE   mmseqs2 amino acid database of interest.
+-d, --db          FILE   mmseqs2 profile database of interest.
 -a, --assembly    FILE   2 column tsv with: genomeID, path to assembly FASTA.
 -x, --prefix      STR    prefix for naming all output files.
 -i, --idtag       STR    string used as prefix for predicted gene featureIDs.
@@ -40,7 +40,7 @@ Required, with defaults:
 -T, --threads     INT    number of threads to use for parallel processes.
                          (default: 6)                         
 --metaeukopts     STR    options to pass to metaeuk easy-predict.
-                         (default: see -h)
+                         (default: see manual)
 
 Optional, if --mode contig:
 --bygenome               annotate all contigs from the same genome at once

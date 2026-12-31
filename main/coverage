@@ -40,9 +40,9 @@ Required, with defaults:
                          split evenly across the --batch_size processes.
                          (default: 1)
 --minimapopts     STR    options to pass to minimap2
-                         (default: \\'-ax sr\\')
+                         (default: '-ax sr')
 --strobeopts      STR    options to pass to strobealign
-                         (default: \\'-N 0 -U\\')
+                         (default: '-N 0 -U')
 --filter          FLAG   filter BAM files before coverage calculation
                          (default: off)
 --mapq            INT    minimum mapping quality for filtered reads

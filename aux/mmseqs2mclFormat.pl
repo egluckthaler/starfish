@@ -24,9 +24,9 @@ Optional:
 	if (not defined $message) {
 		$message = qq/
 This script reformats the output of a mmseqs easy-clust .tsv file to a mcl-formatted
-groups file. New group ids will be assigned on the fly with prefix --group. 
+groups file. New group ids will be assigned on the fly with prefix --groupid. 
 
-if a file is provided to --matching, geneIDs in --input will be renamed according to their
+if a file is provided to --mapping, geneIDs in --input will be renamed according to their
 new ID in --mapping, and a file with suffix '.idmap.mcl' will be printed, in addition to
 a file with all original geneIDs, for record keeping. Useful for renaming captainIDs
 according to their starshipID\n\n/;

@@ -69,7 +69,7 @@ singularity pull oras://ghcr.io/egluckthaler/starfish:latest
 
 to pull a specific version, including a beta version, replace `latest` with its number, e.g. `starfish:2.0.0`
 
-### Option 3: clone repo via git (works on linux machines)
+### Option 4: clone repo via git (works on linux machines)
 
 start by cloning the latest version of this github repository:
 
@@ -90,7 +90,7 @@ activate the new conda environment anytime you want to use starfish:
 conda activate starfish
 ```
 
-starfish uses a customized version of ```cnef``` by [Ayad et al. 2017](https://pubmed.ncbi.nlm.nih.gov/30423090/)
+CNEFinder, a customized version of ```cnef``` by [Ayad et al. 2017](https://pubmed.ncbi.nlm.nih.gov/30423090/), is optional: only `starfish flank`, which was retired in v1.2.0, uses it. To install it anyway:
 
 ```
 cd CNEFinder/
@@ -107,7 +107,7 @@ finally, add the following lines to your .bash_profile or .bashrc (replace the p
 
 ```
 export PATH=$PATH:/path/to/starfish/directory/bin/
-export PATH=$PATH:/path/to/CNEFinder/directory/
+export PATH=$PATH:/path/to/CNEFinder/directory/ # only if you installed CNEFinder
 ```
 
 starfish comes with a command auto-completion, which can be activated by adding these additional lines to your .bash_profile or .bashrc (note: will only work if starfish is accessible on the commandline as soon as you log in and requires that the package bash-completion is installed):

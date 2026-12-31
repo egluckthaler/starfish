@@ -46,7 +46,7 @@ Required, with defaults:
 --color2          HEX    hexcode of insert and flank elements.
                          (without leading '#'; default: ff264e)
 --color3          HEX    hexcode of extend elements.
-                         (without leading '#'; default: ff264e)
+                         (without leading '#'; default: fc869c)
 
 Optional:
 --force                  force all steps even if output already exists.

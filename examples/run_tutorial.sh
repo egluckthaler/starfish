@@ -293,7 +293,7 @@ region_finder(){
     fi
 }
 
-## Coverage (not part of the wiki tutorial)
+## Coverage (not part of the tutorial)
 # Simulates error-free reads from 2 of the predicted elements and maps them back with
 # starfish coverage. One element is renamed so its fasta header contains a space,
 # which used to give 0 coverage (https://github.com/egluckthaler/starfish/issues/28).
