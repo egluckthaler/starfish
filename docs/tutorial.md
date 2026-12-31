@@ -4,14 +4,14 @@
    1. [Overview](#overview)
    2. [Prepare workspace](#prepare-workspace)
    3. [Gene finder module](#gene-finder-module)
-   4. [Element finder module](#element-finder-module)
+   4. [Element finder and classifier module](#element-finder-and-classifier-module)
    5. [Region finder module](#region-finder-module)
 
 <!--- TOC END -->
 
 ## Overview
 
-```starfish``` is organized into three main modules: Gene finder, Element finder, and Region finder. Each has dedicated commands that are typically run sequentially. Auxiliary commands that provide additional utilities and generate visualizations are also available through the commandline. Several useful stand-alone scripts are located in the `$STARFISHDIR/aux/` directory. 
+```starfish``` is organized into three main modules: Gene finder, Element finder and classifier, and Region finder. Each has dedicated commands that are typically run sequentially. Auxiliary commands that provide additional utilities and generate visualizations are also available through the commandline. Several useful stand-alone scripts are located in the `$STARFISHDIR/aux/` directory. 
 
 <img
   src="../assets/starfishWorkflow_v1.1.png"
@@ -146,7 +146,7 @@ grep -P '\ttyr\t' geneFinder/macpha6.bed > geneFinder/macpha6.tyr.bed
 * the .bed file output from ```starfish sketch``` contains the coordinates of all genes of interest organized into neighborhoods. At this point, it should only contain the coordinates of tyr genes. This bed file will be used as the starting point for the next module.
 
 
-## Element finder module
+## Element finder and classifier module
 
 now we can move on to annotating mobile elements associated with the candidate captain tyrs. In order to be found, elements must have the basic architecture as a fungal *Starship* or bacterial integrative and conjugative element: a captain gene (tyrs in this example, but could be something else) with zero or more cargo genes downstream of its 3' end. If the element has cargo genes located upstream of its 5' end, they will NOT be annotated (this decision was made because it helps filter out false positive hits). 
 
@@ -193,7 +193,7 @@ awk '{
 }' macpha6.elements.bed > macpha6.elements.color.bed
 ```
 
-once elements have been predicted, we can begin assigning them to families, subfamilies and cargotypes. *Starships* are currently classified into phylogenetic families that are named after the first element in that family to be described [Gluck-Thaler and Vogan 2024](https://academic.oup.com/nar/article/52/10/5496/7660083). Membership to a family is determined by placing a captain on the reference captain phylogeny with ```starfish family```. Each family is further subdivided into "subfamilies": lineages of elements within a family that share at least 80% nucleotide identity over at least 80% of the longer sequence of either the first 1000 bp downstream of the 5' terminus, the first 1000 bp of the captain nucleotide sequence or the sequence between the 5' terminus and the captain start codon. Subfamilies replace the element "naves" used in starfish v1. Elements from the same subfamily typically have the same target site, although may carry different cargo. It is therefore useful to further group *Starships* into cargotypes based on pairwise sequence similarity between their cargo (see ```starfish cargotype``` and ```starfish group```). Here, we use a combination of families, subfamilies and cargotypes to group elements by "family-subfamily-cargotype" combinations that represent distinct types of *Starships*.
+once elements have been predicted, we can begin assigning them to families, subfamilies and cargotypes. *Starships* are currently classified into phylogenetic families that are named after the first element in that family to be described [Gluck-Thaler and Vogan 2024](https://academic.oup.com/nar/article/52/10/5496/7660083). Membership to a family is determined by placing a captain on the reference captain phylogeny with ```starfish family```. Each family is further subdivided into "subfamilies": lineages of elements within a family that share at least 80% nucleotide identity over at least 80% of the longer sequence of either the first 1000 bp downstream of the 5' terminus, the first 1000 bp of the captain nucleotide sequence or the sequence between the 5' terminus and the captain start codon. Subfamilies replace the element "naves" used in starfish v1. Elements from the same subfamily typically have the same target site, although may carry different cargo. It is therefore useful to further group *Starships* into cargotypes based on pairwise sequence similarity between their cargo (see ```starfish cargotype```). Here, we use a combination of families, subfamilies and cargotypes to group elements by "family-subfamily-cargotype" combinations that represent distinct types of *Starships*.
 
 first, assign all *Starships* to a family by placing their captains on the reference captain phylogeny:
 ```
@@ -213,46 +213,25 @@ grep -P '\tcap\t' elementFinder/macpha6.elements.bed | cut -f4,7 > elementFinder
 $STARFISHDIR/aux/searchReplace.pl --strict -i elementFinder/macpha6_tyr.family.txt -r elementFinder/macpha6.cap2ship.txt > elementFinder/macpha6_elements.family.txt
 ```
 
-now measure how similar the 5' terminal region of each element is to that of every other element in the same family. ```--region downstream``` compares the first 1kb downstream of the 5' terminus; ```--region captain``` compares the first 1kb of the captain coding region (the only option available for captains with no element boundaries) and ```--region spacer``` compares all DNA between the 5' terminus and the captain start codon:
+now group elements into subfamilies by comparing the 5' terminal region of each element to that of every other element in the same family. ```--region downstream``` compares the first 1kb downstream of the 5' terminus; ```--region captain``` compares the first 1kb of the captain coding region (the only option available for captains with no element boundaries) and ```--region spacer``` compares all DNA between the 5' terminus and the captain start codon. A pair of elements is linked if at least 80% of the longer of their two 5' terminal regions is covered by alignments of at least 80% nucleotide identity (```--linkcov``` and ```--linkpid```). Elements are grouped by average linkage, so two groups are only merged if at least 50% of the pairs between them are linked (```--support```). An element with no similarity to any other element receives a subfamily of its own:
 ```
 starfish subfamily -T 2 -b elementFinder/macpha6.elements.bed -a ome2assembly.txt -f elementFinder/macpha6_elements.family.txt -r downstream -x macpha6 -o elementFinder/
 ```
 
-every element with a captain is accounted for in ```elementFinder/macpha6.subfamily.downstream.elements.tsv```, including any element whose region could not be retrieved. now group elements into subfamilies within each family, where a pair of elements is linked if at least 80% of the longer of their two 5' terminal regions is covered by alignments of at least 80% nucleotide identity (```--cov``` and ```--pid```). Elements are grouped by average linkage, so two subfamilies are only merged if at least 50% of the pairs between them are linked (```--support```). ```starfish subfamily``` also compares every element with itself, so an element with no similarity to any other element still receives a subfamily of its own:
+the subfamily of each element (e.g., ```CephalusFamily-sf0001```) is written to ```elementFinder/macpha6.subfamily.downstream.S0.5.tsv```. Any element whose region could not be retrieved is listed as ```unassigned```, with the reason in ```elementFinder/macpha6.subfamily.downstream.elements.tsv```. Elements that are only weakly linked to their subfamily are flagged in ```elementFinder/macpha6.subfamily.downstream.S0.5.element_qc.tsv```.
+
+now group elements into cargotypes by comparing the cargo of each element to that of every other element in the same subfamily. The cargo is all sequence between the captain stop codon and the 3' terminus. Any element nested inside the cargo of another element is masked in that element's cargo, so that an element carrying a nested insertion still groups with an otherwise identical element; nested elements are compared separately, as elements in their own right. Elements shorter than 6 kb are not compared (```--minlength```). A pair of elements is linked if they share at least 80% nucleotide identity across local alignments covering at least 80% of the longer of their two cargos. Near identical copies of the same element (haplotypes, >= 98% identity across >= 98% of both cargos) are collapsed before grouping, and listed in ```elementFinder/macpha6.cargotype.S0.5.haplotypes.txt```:
 ```
-starfish group -s elementFinder/macpha6.subfamily.downstream.pairs.tsv -i sf -o elementFinder/
+starfish cargotype -T 2 -b elementFinder/macpha6.elements.bed -a ome2assembly.txt -g elementFinder/macpha6.subfamily.downstream.S0.5.tsv -x macpha6 -o elementFinder/
 ```
 
-subfamily numbering restarts within each family, so merge family and subfamily into a single ID (e.g., ```CephalusFamily-sf0001```), and list the subfamily of each element so that only elements of the same subfamily have their cargo compared. ```elementFinder/macpha6.subfamily.downstream.S0.5.element_qc.tsv``` lists the familyID and subfamily of each grouped element, along with flags for any element that is only weakly linked to its subfamily:
-```
-awk -F'\t' '{ members[$2] = members[$2] "\t" $1 } END { for (f in members) print f members[f] }' elementFinder/macpha6_elements.family.txt > elementFinder/macpha6.element.family.mcl
-$STARFISHDIR/aux/mergeGroupfiles.pl -t elementFinder/macpha6.element.family.mcl -q elementFinder/macpha6.subfamily.downstream.S0.5.mcl > elementFinder/macpha6.element.famSubfam.mcl
-grep -v '^#' elementFinder/macpha6.subfamily.downstream.S0.5.element_qc.tsv | awk -F'\t' '{ print $1"\t"$2"-"$3 }' > elementFinder/macpha6_elements.subfamily.txt
-```
+the family-subfamily-cargotype of each element (e.g., ```CephalusFamily-sf0001-ct0001```) is written to ```elementFinder/macpha6.cargotype.S0.5.tsv```. Any element whose cargo could not be compared is listed with its family and subfamily only. Every element with a captain is accounted for in ```elementFinder/macpha6.cargotype.elements.tsv```, along with any elements nested inside its cargo and how many bases were masked.
 
-now measure how similar the cargo of each element is to that of every other element in the same subfamily. The cargo is all sequence between the captain stop codon and the 3' terminus. Any element nested inside the cargo of another element is masked in that element's cargo, so that an element carrying a nested insertion still groups with an otherwise identical element; nested elements are compared separately, as elements in their own right. Elements shorter than 6 kb are not compared (```--minlength```):
-```
-starfish cargotype -T 2 -b elementFinder/macpha6.elements.bed -a ome2assembly.txt -g elementFinder/macpha6_elements.subfamily.txt -x macpha6 -o elementFinder/
-```
-
-every element with a captain is accounted for in ```elementFinder/macpha6.cargotype.elements.tsv```, along with any elements nested inside its cargo and how many bases were masked. now group elements into cargotypes within each subfamily, where a pair of elements is linked if they share at least 80% nucleotide identity across local alignments covering at least 80% of the longer of their two cargos. Near identical copies of the same element (haplotypes, >= 98% identity across >= 98% of both cargos) are collapsed before grouping, and listed in ```elementFinder/macpha6.cargotype.S0.5.haplotypes.txt```:
-```
-starfish group -s elementFinder/macpha6.cargotype.pairs.tsv -i ct -o elementFinder/
-```
-
-cargotype numbering restarts within each subfamily, so merge family, subfamily and cargotype into a single family-subfamily-cargotype ID for each *Starship*:
-```
-$STARFISHDIR/aux/mergeGroupfiles.pl -t elementFinder/macpha6.element.famSubfam.mcl -q elementFinder/macpha6.cargotype.S0.5.mcl > elementFinder/macpha6.element.famSubfamCargotype.mcl
-```
-
-convert mcl to gene2og format to simplify downstream parsing:
-```
-awk '{ for (i = 2; i <= NF; i++) print $i"\t"$1 }' elementFinder/macpha6.element.famSubfamCargotype.mcl > elementFinder/macpha6.element.famSubfamCargotype.txt
-```
+to try other grouping thresholds without repeating the alignments, use ```starfish group``` (see the [manual](manual.md#group)).
 
 now add the family and family-subfamily-cargotype into to the element.feat file to consolidate metadata:
 ```
-join -t$'\t' -1 1 -2 2 <(sort -t$'\t' -k1,1 elementFinder/macpha6.element.famSubfamCargotype.txt | grep -P '_e|_s') <(sort -t$'\t' -k2,2 elementFinder/macpha6.elements.feat) | awk -F'\t' '{print}' > elementFinder/macpha6.elements.temp.feat
+join -t$'\t' -1 1 -2 2 <(sort -t$'\t' -k1,1 elementFinder/macpha6.cargotype.S0.5.tsv | grep -P '_e|_s') <(sort -t$'\t' -k2,2 elementFinder/macpha6.elements.feat) | awk -F'\t' '{print}' > elementFinder/macpha6.elements.temp.feat
 echo -e "#elementID\tfamilyID\tfamSubfamCargotypeID\tcontigID\tcaptainID\telementBegin\telementEnd\telementLength\tstrand\tboundaryType\temptySiteID\temptyContig\temptyBegin\temptyEnd\temptySeq\tupDR\tdownDR\tDRedit\tupTIR\tdownTIR\tTIRedit\tnestedInside\tcontainNested" > elementFinder/macpha6.elements.ann.feat
 join -t$'\t' -1 1 -2 1 <(sort -t$'\t' -k1,1 elementFinder/macpha6_elements.family.txt | grep -P '_e|_s' | cut -f1,2) <(sort -t$'\t' -k1,1 elementFinder/macpha6.elements.temp.feat) | awk -F'\t' '{print}' >> elementFinder/macpha6.elements.ann.feat
 ```
@@ -326,7 +305,7 @@ it is more useful to play around with copy number thresholds than with genome ab
 
 now, dereplicate your data to identify independently segregating element insertions:
 ```
-starfish dereplicate -e elementFinder/macpha6.element.famSubfamCargotype.mcl -t regionFinder/unaffiliated_tyrs.bed -F elementFinder/macpha6.elements.feat -S elementFinder/macpha6.elements.named.stats -O ann/macph6.gene2og.a1.c5.txt -g ome2gff.txt -x macpha6 -o regionFinder/ --flanking 3 --mismatching 1
+starfish dereplicate -e elementFinder/macpha6.cargotype.S0.5.tsv -t regionFinder/unaffiliated_tyrs.bed -F elementFinder/macpha6.elements.feat -S elementFinder/macpha6.elements.named.stats -O ann/macph6.gene2og.a1.c5.txt -g ome2gff.txt -x macpha6 -o regionFinder/ --flanking 3 --mismatching 1
 ```
 
 the ```--flanking``` option controls how many ortholog groups on each flanking side of an element insertion are used to determine region homology: the higher this value, the more strict the criteria for determining homology. the ```--mismatching``` option controls how many mismatches are permitted when grouping flanking regions between individuals into the same homologous genomic region: the lower this value, the more strict the criteria for determining homology. We would normally recommend going with the default ```--flanking 6``` and ```--mismatching 1```; however, because the *Defiant* insertion in this example dataset is in a gene-sparse region, it can only be recovered with ```--flanking 3``` since fewer than 6 ortholog groups are present in the flanking regions around its insertion. 
@@ -336,7 +315,7 @@ a lot of information will be printed to STDOUT, but somewhere in there you shoul
 found 5 regions with at least 1 cross-referenced element-insertion site pair
 ```
 
-element region genotypes consist of predicted mobile element sequences. Empty region genotypes consist of a contiguous sequence formed by the flanking regions of an element. Fragmented region genotypes consist of a non-empty sequence flanked by the flanking regions of an element but missing a predicted element. Coordinates of predicted insertion sites from the Element Finder module are cross referenced with empty and fragmented region genotypes and are considered to be 'verified' if their coordinates overlap, since they now have two independent lines of evidence supporting their designation as a bonafide insertion site: one from the Element Finder module (determined by sequence searching) and one from the Region Finder module (determined by ortholog group matching). 
+element region genotypes consist of predicted mobile element sequences. Empty region genotypes consist of a contiguous sequence formed by the flanking regions of an element. Fragmented region genotypes consist of a non-empty sequence flanked by the flanking regions of an element but missing a predicted element. Coordinates of predicted insertion sites from the Element finder and classifier module are cross referenced with empty and fragmented region genotypes and are considered to be 'verified' if their coordinates overlap, since they now have two independent lines of evidence supporting their designation as a bonafide insertion site: one from the Element finder and classifier module (determined by sequence searching) and one from the Region Finder module (determined by ortholog group matching). 
 
 one of the best pieces of evidence that a starship is real is if you find the same family-subfamily-cargotype in at least two different regions because this demonstrates that the family-subfamily-cargotype is a single transposing unit. Count the number of regions each family-subfamily-cargotype is found in: 
 ```

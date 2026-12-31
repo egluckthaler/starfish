@@ -10,7 +10,7 @@ use FileHandle;
 use POSIX;
 $|=1;
 # Fishtank lib
-use Fishtank::Utils qw(Gff_sortable_gene_hash Filter_out_first_key Filter_in_first_key Filter_out_value Fasta_hash_many_files dim_1_hash dim_0_hash Open_FH);
+use Fishtank::Utils qw(Gff_sortable_gene_hash Filter_out_first_key Filter_in_first_key Filter_out_value Fasta_hash_many_files dim_1_hash dim_0_hash Open_FH Element_group_hash);
 
 sub usage {
 	my $message = shift;
@@ -20,8 +20,8 @@ usage: starfish dereplicate [args]
 situate element, site, and frag region genotypes in genomic regions using flanking orthologs.
 
 Required:
--e, --element       FILE   MCL-formatted group file with element IDs.
-                           (e.g., output by starfish group)
+-e, --element       FILE   2 column tsv: elementID, groupID.
+                           (e.g., the .tsv file output by starfish cargotype)
 -t, --tagged        FILE   BED or GFF file of genes commonly found in elements
                            but not currently associated with any elements.
                            (e.g., non-captain tyrs)
@@ -136,7 +136,10 @@ main: {
 
 		# read in element families
 		# structured: elementID = groupID
-		my ($element2group) = Parse_group_file_by_member($opts{'element'});
+		my ($element2group) = Element_group_hash($opts{'element'});
+		if (not grep { exists $element2group->{$_} } keys %{$element2feat}) {
+			usage("\nError: none of the elements in --feat have a group in --element, which must be a 2 column tsv: elementID, groupID\n");
+		}
 		
 		# parse all non-insert, non-flank captain tyrs and also all tagged genes to be used to filter candidate empty sites into fragged sites, potentially
 		# structured: @{$featureID} = $range, $contigID

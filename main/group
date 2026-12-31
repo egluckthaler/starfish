@@ -8,14 +8,14 @@ use Sort::Naturally;
 use FileHandle;
 $|=1;
 # Fishtank lib
-use Fishtank::Utils qw(Commandline_check Open_FH);
+use Fishtank::Utils qw(Commandline_check Open_FH Group_opts_check);
 
 sub usage {
 	my $message = shift;
 	my $usage = qq/
 usage: starfish group [args]
 
-group elements into subfamilies or cargotypes.
+regroup elements into subfamilies or cargotypes.
 
 Required:
 -s, --sim         FILE   pairwise tsv with a groupID column.
@@ -26,9 +26,9 @@ Required:
 Required, with defaults:
 -m, --method      STR    clustering method, either 'average' or 'mcl'.
                          (default: average)
--p, --pid         INT    min percent identity for a pair to be linked.
+-p, --linkpid     INT    min percent identity for a pair to be linked.
                          (default: 80)
--c, --cov         FLT    min coverage of the longer sequence of a pair for
+-c, --linkcov     FLT    min coverage of the longer sequence of a pair for
                          the pair to be linked [0-1].
                          (default: 0.8)
 -S, --support     FLT    min fraction of linked pairs between two groups for
@@ -51,6 +51,9 @@ Required, with defaults, if --sim is output by starfish cargotype:
 
 Optional:
 --nohap                  do not collapse haplotypes before grouping.
+-e, --elements    FILE   .elements.tsv file.
+                         (output by starfish subfamily or cargotype; adds
+                         elements that could not be compared to the .tsv file)
 -f, --feat        FILE   .feat file.
                          (output by starfish summarize; adds element length
                          and boundary type to the nodes file)
@@ -69,18 +72,30 @@ sub details {
 	my $details = qq/
 details:
 
-pairs: a pair of elements is linked when its identity is >= --pid and the
-coverage of the longer of its two sequences is >= --cov. the defaults are the
+starfish subfamily and starfish cargotype already group elements by running
+this command. use it to group elements again with other thresholds, without
+having to repeat any alignments.
+
+pairs: a pair of elements is linked when its identity is >= --linkpid and the
+coverage of the longer of its two sequences is >= --linkcov. the defaults are the
 80:80 criterion used for both subfamilies and cargotypes. every pair of
 elements within a groupID must be present in --sim, including pairs with no
 alignment (identity 0), so that a missing pair is never mistaken for a pair
-that failed. the run stops with an error if any pair is missing.
+that failed. the run stops with an error if any pair is missing. alignments
+below the --minid used by starfish subfamily or cargotype were never counted, so
+a --linkpid below that value has no additional effect.
 
 groupIDs: elements are only ever grouped with elements of the same groupID,
 i.e., subfamilies are formed within families, and cargotypes within
-subfamilies. group numbering restarts within each groupID, so group names are
-only unique together with their groupID. use aux\/mergeGroupfiles.pl to combine
-them into a single ID, e.g. CephalusFamily-sf0001-ct0001.
+subfamilies. group numbering restarts within each groupID, so the .tsv file
+combines the groupID and the group name into a single unique ID, e.g.
+CephalusFamily-sf0001-ct0001.
+
+elements that could not be compared: if --elements is provided, elements that
+starfish cargotype could not compare are listed in the .tsv file under the
+groupID they were given, e.g. CephalusFamily-sf0001, and elements that starfish
+subfamily could not compare are listed as 'unassigned'. starfish cargotype
+ignores all 'unassigned' elements.
 
 haplotypes: haplotypes are near identical copies of the same element. if --sim
 is output by starfish cargotype, elements that share >= --happid identity
@@ -118,7 +133,7 @@ bridge       its removal would split its group's links into pieces
 singleton    the only element in its group
 
 output files:
-<prefix>.<tag>.mcl              MCL-formatted group file: group name, members.
+<prefix>.<tag>.tsv              2 column tsv: elementID, groupID.
 <prefix>.<tag>.group_qc.tsv     per group quality control.
 <prefix>.<tag>.element_qc.tsv   per element quality control and flags.
 <prefix>.<tag>.nodes.txt        nodes for network visualization.
@@ -141,8 +156,8 @@ main: {
 		'idtag|i=s',
 		'outdir|o=s',
 		'method|m=s',
-		'pid|p=i',
-		'cov|c=f',
+		'linkpid|p=i',
+		'linkcov|c=f',
 		'support|S=f',
 		'infl|I=f',
 		'threads|T=i',
@@ -150,6 +165,7 @@ main: {
 		'hapcov=f',
 		'nohap',
 		'feat|f=s',
+		'elements|e=s',
 		'h|help');
 	Opts_check(\%opts);
 
@@ -188,17 +204,26 @@ main: {
 			die("\n[$datestring] error: --happid, --hapcov and --nohap only apply to cargo, i.e., output by starfish cargotype, exiting..\n");
 		}
 
+		# elements that could not be compared keep the groupID they already had if they are missing a cargotype,
+		# but not if they are missing a subfamily, because their family is not a subfamily
+		# structured: {elementID} = groupID or 'unassigned'
+		my $leftovers = {};
+		if (defined $opts{'elements'}) {
+			my %grouped = map { %{$_} } values %{$group2element};
+			($leftovers) = Parse_leftover_elements($opts{'elements'}, \%grouped, exists $regions->{'cargo'});
+		}
+
 	###########################
 	#### LINK AND COLLAPSE ####
 	###########################
 
-		my $PID = $opts{'pid'} / 100;
-		my $COV = $opts{'cov'};
+		my $PID = $opts{'linkpid'} / 100;
+		my $COV = $opts{'linkcov'};
 
 		# structured: {idA}{idB} = 1 if linked, for both orientations
 		my ($links, $linkCount) = Link_pairs($pairs, $PID, $COV);
 		$datestring = localtime();
-		print "[$datestring] $linkCount pairs are linked at >= $opts{'pid'}% identity across >= $COV of the longer sequence\n";
+		print "[$datestring] $linkCount pairs are linked at >= $opts{'linkpid'}% identity across >= $COV of the longer sequence\n";
 
 		# structured: {elementID} = representative elementID
 		my ($element2rep) = ({});
@@ -268,20 +293,27 @@ main: {
 		# structured: {elementID} = [groupID, cluster name]
 		my (%element2cluster, %cluster2members);
 		my ($clusterCount, $singletonCount, $multiCount) = (0, 0, 0);
-		my ($OUT) = Open_FH("$outbase.mcl");
+		my ($OUT) = Open_FH("$outbase.tsv", "#elementID\tgroupID\n");
 		foreach my $groupID (nsort keys %group2clusters) {
 			my $number = 0;
 			foreach my $cluster (@{$group2clusters{$groupID}}) {
 				$number++;
 				my $clusterName = $opts{'idtag'}.sprintf("%04d", $number);
-				print $OUT join("\t", $clusterName, @{$cluster})."\n";
 				$cluster2members{$groupID}{$clusterName} = $cluster;
 				foreach my $elementID (@{$cluster}) {
 					$element2cluster{$elementID} = [$groupID, $clusterName];
+					print $OUT "$elementID\t$groupID-$clusterName\n";
 				}
 				$clusterCount++;
 				if (scalar @{$cluster} == 1) { $singletonCount++; } else { $multiCount++; }
 			}
+		}
+
+		# list elements that could not be compared after all grouped elements
+		my $leftoverCount = 0;
+		foreach my $elementID (nsort keys %{$leftovers}) {
+			print $OUT "$elementID\t$leftovers->{$elementID}\n";
+			$leftoverCount++;
 		}
 		close($OUT);
 
@@ -298,7 +330,8 @@ main: {
 			$count = $flagCounts->{'counts'}->{$flag} if (exists $flagCounts->{'counts'}->{$flag});
 			print "[$datestring] $count elements flagged as $flag\n";
 		}
-		print "[$datestring] printed groups to $outbase.mcl\n";
+		print "[$datestring] $leftoverCount elements could not be compared and were not grouped\n" if (defined $opts{'elements'});
+		print "[$datestring] printed groups to $outbase.tsv\n";
 		print "[$datestring] printed quality control to $outbase.group_qc.tsv and $outbase.element_qc.tsv\n";
 		print "[$datestring] printed haplotypes to $outbase.haplotypes.txt\n" if ($collapse == 1);
 		print "[$datestring] done\n";
@@ -339,6 +372,23 @@ sub Parse_pairs_file {
 	close($IN);
 	usage("\nError: no pairs found in $pairsFile\n") if (scalar keys %group2element == 0);
 	return(\%group2element, \%pairs, \%regions);
+}
+
+sub Parse_leftover_elements {
+	my ($elementFile, $grouped, $isCargo) = @_;
+	my $datestring = localtime();
+	my %leftovers;
+	open(my $IN, '<', $elementFile) or usage("\n\n[$datestring] error: cannot read $elementFile, exiting\n");
+	while (my $line = <$IN>) {
+		chomp $line;
+		next if ($line =~ m/^#/);
+		my ($elementID, $captainID, $groupID, $status) = split/\t/, $line;
+		die("\n[$datestring] error: expected at least 4 columns (elementID, captainID, groupID, status) in $elementFile, but found fewer on this line:\n$line\nexiting..\n") if (not defined $status);
+		next if (exists $grouped->{$elementID});
+		die("\n[$datestring] error: $elementID was compared according to $elementFile, but is missing from --sim. are both files from the same run? exiting..\n") if ($status eq 'compared');
+		$leftovers{$elementID} = ($isCargo) ? $groupID : 'unassigned';
+	}
+	return(\%leftovers);
 }
 
 sub Check_pair_completeness {
@@ -726,54 +776,17 @@ sub Opts_check {
 	usage("\nError: no arguments provided\n") if (scalar keys %{$opts} == 0);
 	usage("\nError: please provide a file to --sim\n") if (not defined $opts->{'sim'});
 	usage("\nError: the file provided to --sim does not exist\n") if (! -f $opts->{'sim'});
-	if (defined $opts->{'feat'}) {
-		usage("\nError: the file provided to --feat does not exist\n") if (! -f $opts->{'feat'});
-	}
 	usage("\nError: please provide directory to --outdir\n") if (not defined $opts->{'outdir'});
 	usage("\nError: the directory provided to --outdir does not exist\n") if (! -d $opts->{'outdir'});
 	usage("\nError: please provide a string to --idtag\n") if (not defined $opts->{'idtag'});
-	if (not defined $opts->{'method'}) {
-		$opts->{'method'} = 'average';
-	} elsif ($opts->{'method'} ne 'average' && $opts->{'method'} ne 'mcl') {
-		usage("\nError: --method must be either 'average' or 'mcl'\n");
-	}
-	if (not defined $opts->{'pid'}) {
-		$opts->{'pid'} = 80;
-	} elsif (($opts->{'pid'} < 0) || ($opts->{'pid'} > 100)) {
-		usage("\nError: --pid must be between 0 and 100\n");
-	}
-	if (not defined $opts->{'cov'}) {
-		$opts->{'cov'} = 0.8;
-	} elsif (($opts->{'cov'} < 0) || ($opts->{'cov'} > 1)) {
-		usage("\nError: --cov must be between 0 and 1\n");
-	}
-	if (not defined $opts->{'support'}) {
-		$opts->{'support'} = 0.5;
-	} elsif (($opts->{'support'} <= 0) || ($opts->{'support'} > 1)) {
-		usage("\nError: --support must be greater than 0 and at most 1\n");
-	}
-	if (not defined $opts->{'infl'}) {
-		$opts->{'infl'} = 1.5;
-	} elsif ($opts->{'infl'} <= 1) {
-		usage("\nError: --infl must be greater than 1\n");
+	my ($error) = Group_opts_check($opts);
+	usage($error) if (defined $error);
+	if (defined $opts->{'elements'}) {
+		usage("\nError: the file provided to --elements does not exist\n") if (! -f $opts->{'elements'});
 	}
 	if (not defined $opts->{'threads'}) {
 		$opts->{'threads'} = 1;
 	} elsif ($opts->{'threads'} < 1) {
 		usage("\nError: --threads must be a positive integer\n");
-	}
-	$opts->{'hapset'} = 1 if (defined $opts->{'happid'} || defined $opts->{'hapcov'} || defined $opts->{'nohap'});
-	if (defined $opts->{'nohap'} && (defined $opts->{'happid'} || defined $opts->{'hapcov'})) {
-		usage("\nError: --nohap cannot be combined with --happid or --hapcov\n");
-	}
-	if (not defined $opts->{'happid'}) {
-		$opts->{'happid'} = 98;
-	} elsif (($opts->{'happid'} < 0) || ($opts->{'happid'} > 100)) {
-		usage("\nError: --happid must be between 0 and 100\n");
-	}
-	if (not defined $opts->{'hapcov'}) {
-		$opts->{'hapcov'} = 0.98;
-	} elsif (($opts->{'hapcov'} < 0) || ($opts->{'hapcov'} > 1)) {
-		usage("\nError: --hapcov must be between 0 and 1\n");
 	}
 }

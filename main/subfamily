@@ -9,14 +9,14 @@ use Sort::Naturally;
 use FileHandle;
 $|=1;
 # Fishtank lib
-use Fishtank::Utils qw(dim_0_hash dim_1_hash Fasta_hash_many_files Glofish_bed_hash Parse_known_elements Reverse_complement Commandline_check Open_FH);
+use Fishtank::Utils qw(dim_0_hash dim_1_hash Fasta_hash_many_files Glofish_bed_hash Parse_known_elements Reverse_complement Commandline_check Open_FH Group_opts_check Run_group);
 
 sub usage {
 	my $message = shift;
 	my $usage = qq/
 usage: starfish subfamily [args]
 
-calculate pairwise similarity between the 5' terminal regions of elements.
+group elements into subfamilies by similarity between their 5' terminal regions.
 
 Required:
 -b, --bed           FILE   BED file with feature coordinates of mobile elements.
@@ -53,7 +53,27 @@ Required, with defaults:
 -T, --threads       INT    number of threads.
                            (default: 1)
 
+Required, with defaults, for grouping elements:
+-i, --idtag         STR    string used as a prefix to name subfamilies.
+                           (default: sf)
+-m, --method        STR    clustering method, either 'average' or 'mcl'.
+                           (default: average)
+--linkpid           INT    min percent identity for a pair to be linked. has
+                           no effect if below --minid.
+                           (default: 80)
+--linkcov           FLT    min coverage of the longer sequence of a pair for
+                           the pair to be linked [0-1].
+                           (default: 0.8)
+-S, --support       FLT    min fraction of linked pairs between two groups for
+                           them to be merged, if --method average (0-1].
+                           (default: 0.5)
+-I, --infl          FLT    inflation parameter, if --method mcl.
+                           (default: 1.5)
+
 Optional:
+--feat              FILE   .feat file.
+                           (output by starfish summarize; adds element length
+                           and boundary type to the nodes file)
 -t, --tempdir       DIR    directory for writing temporary files.
                            (default: --outdir)
 -h, --help                 print more details and exit.
@@ -66,6 +86,38 @@ Optional:
 		$message = "$message\nuse -h for more details\n\n" ;
 	}
 	die($message);
+}
+
+sub details {
+	my $details = qq/
+details:
+
+output files:
+<prefix>.subfamily.<region>.pairs.tsv     every pair of compared elements within
+                                          a family, in both directions, and every
+                                          element compared with itself.
+<prefix>.subfamily.<region>.elements.tsv  every element with a captain, with its
+                                          status ('compared' or 'failed') and the
+                                          reason it failed.
+<prefix>.subfamily.<region>.<tag>.tsv     2 column tsv: elementID, groupID, e.g.
+                                          CephalusFamily-sf0001. can be used as
+                                          input to starfish cargotype --group.
+                                          elements that could not be compared are
+                                          listed as 'unassigned', and are ignored
+                                          by starfish cargotype.
+all other <prefix>.subfamily.<region>.<tag> files are described in
+starfish group -h. <tag> is S<support> for --method average, or I<infl> for
+--method mcl.
+
+grouping: subfamilies are groups of elements within a family that share >= 80%
+nucleotide identity across >= 80% of the longer of their two --region sequences.
+elements are grouped with starfish group, which can also be used to group them
+again with other thresholds without repeating the alignments, e.g.:
+starfish group -s <prefix>.subfamily.<region>.pairs.tsv -e <prefix>.subfamily.<region>.elements.tsv -i sf -S 0.75 -o <outdir>
+
+/;
+	eval { usage() };
+	die($@ . $details);
 }
 
 main: {
@@ -83,19 +135,32 @@ main: {
 		'minlength=i',
 		'minid=f',
 		'threads|T=i',
+		'idtag|i=s',
+		'method|m=s',
+		'linkpid=i',
+		'linkcov=f',
+		'support|S=f',
+		'infl|I=f',
+		'feat=s',
 		'tempdir|t=s',
 		'h|help');
 	Opts_check(\%opts);
 
 	# check dependencies
 	my @commandlines = ("blastn", "makeblastdb");
+	push @commandlines, "mcl" if ($opts{'method'} eq 'mcl');
 	Commandline_check(\@commandlines);
 
 	print "\nKey parameters:
 --region      $opts{'region'}\n";
 	print "--length      $opts{'length'}\n" if ($opts{'region'} ne 'spacer');
 	print "--minlength   $opts{'minlength'}\n" if ($opts{'region'} eq 'spacer');
-	print "--minid       $opts{'minid'}\n";
+	print "--minid       $opts{'minid'}
+--method      $opts{'method'}
+--linkpid     $opts{'linkpid'}
+--linkcov     $opts{'linkcov'}\n";
+	print "--support     $opts{'support'}\n" if ($opts{'method'} eq 'average');
+	print "--infl        $opts{'infl'}\n" if ($opts{'method'} eq 'mcl');
 
 	#######################################
 	#### FORMAT CHECK AND READ IN DATA ####
@@ -179,6 +244,11 @@ main: {
 		$datestring = localtime();
 		print "[$datestring] printed $pairCount pairwise comparisons to $outbase.pairs.tsv\n";
 		print "[$datestring] printed per-element details to $outbase.elements.tsv\n";
+
+		# grouping is always done by starfish group, so that elements can be regrouped later without repeating any alignments
+		$datestring = localtime();
+		print "[$datestring] grouping elements into subfamilies with starfish group..\n";
+		Run_group(\%opts, "$outbase.pairs.tsv", "$outbase.elements.tsv");
 
 		$datestring = localtime();
 		print "[$datestring] done\n";
@@ -415,7 +485,7 @@ sub Print_pairs_file {
 
 sub Opts_check {
 	my ($opts) = @_;
-	usage() if (exists $opts->{'h'});
+	details() if (exists $opts->{'h'});
 	usage("\nError: no arguments provided\n") if (scalar keys %{$opts} == 0);
 	usage("\nError: please provide a string to --prefix\n") if (not defined $opts->{'prefix'});
 	usage("\nError: please provide a directory to --outdir\n") if (not defined $opts->{'outdir'});
@@ -446,6 +516,9 @@ sub Opts_check {
 	} elsif (($opts->{'minid'} < 0) || ($opts->{'minid'} > 1)) {
 		usage("\nError: --minid must be between 0 and 1\n");
 	}
+	$opts->{'idtag'} = 'sf' if (not defined $opts->{'idtag'});
+	my ($error) = Group_opts_check($opts);
+	usage($error) if (defined $error);
 	$opts->{'threads'} = 1 if (not defined $opts->{'threads'});
 	if (not defined $opts->{'tempdir'}) {
 		$opts->{'tempdir'} = $opts->{'outdir'};

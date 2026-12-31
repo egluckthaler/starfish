@@ -17,9 +17,9 @@
 
 ## Overview
 
-The ```starfish``` workflow is organized into three main modules: Gene Finder, Element Finder, and Region Finder. Each has dedicated commands that are typically run sequentially. Auxiliary commands that provide additional utilities and generate visualizations are also available through the commandline. Several useful stand-alone scripts are located in the `aux/` directory. 
+The ```starfish``` workflow is organized into three main modules: Gene Finder, Element Finder and Classifier, and Region Finder. Each has dedicated commands that are typically run sequentially. Auxiliary commands that provide additional utilities and generate visualizations are also available through the commandline. Several useful stand-alone scripts are located in the `aux/` directory. 
 
-```starfish``` classifies elements at three levels. `starfish family` assigns captains to families by placing them on the reference captain phylogeny. `starfish subfamily`, followed by `starfish group`, compares parts of the 5' terminal regions of elements within each family, then clusters elements sharing ≥80% nucleotide identity over ≥80% of the longer sequence into subfamilies. `starfish cargotype`, followed by `starfish group`, compares full-length cargo sequences among elements within each subfamily, then clusters elements sharing ≥80% nucleotide identity over ≥80% of the longer sequence into cargotypes. See the [manual](docs/manual.md) for details.
+```starfish``` classifies elements at three levels. `starfish family` assigns captains to families by placing them on the reference captain phylogeny. `starfish subfamily` compares parts of the 5' terminal regions of elements within each family, then clusters elements sharing ≥80% nucleotide identity over ≥80% of the longer sequence into subfamilies. `starfish cargotype` compares full-length cargo sequences among elements within each subfamily, then clusters elements sharing ≥80% nucleotide identity over ≥80% of the longer sequence into cargotypes. `starfish group` can be used to group elements again with other thresholds, without repeating any alignments. See the [manual](docs/manual.md) for details.
 
 <img
   src="/assets/starfishWorkflow_v1.1.png"
@@ -28,7 +28,7 @@ The ```starfish``` workflow is organized into three main modules: Gene Finder, E
 ## What's new in v2.0
 
 * *Starships* are now classified into families, subfamilies and cargotypes with three new commands. `starfish family` places captains on a reference phylogeny of 1,028 captains, replacing the HMM search. `starfish subfamily` replaces naves, and `starfish cargotype` replaces k-mer based haplotypes with nucleotide-based comparisons.
-* `starfish group` now groups elements by average linkage on an explicit criterion of 80% identity over 80% of the longer sequence. It reads the `.pairs.tsv` output of `starfish subfamily` and `starfish cargotype`, and no longer reads `.sim` files.
+* `starfish subfamily` and `starfish cargotype` group elements by average linkage on an explicit criterion of 80% identity over 80% of the longer sequence. Both do this by calling `starfish group`, which can also be used to regroup elements with other thresholds. Groups are now written to a `.tsv` file, which `starfish dereplicate` and `starfish cargo` read in place of an MCL-formatted file.
 * `starfish structurefilter` is a new optional command that filters candidate proteins by structural similarity to a reference structure. It needs `foldseek`, which is [installed separately](docs/installation.md#additional-dependencies).
 * The default minimum element length is now 6 kb instead of 15 kb in `starfish insert` and `starfish extend`.
 * `starfish dereplicate` is faster and gives identical results on repeated runs.

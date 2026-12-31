@@ -3,6 +3,7 @@ use strict;
 use warnings;
 use FileHandle;
 use File::Basename;
+use Cwd qw(abs_path);
 use Data::Dumper;
 use Text::Levenshtein qw(distance);
 use Exporter qw(import);
@@ -27,6 +28,9 @@ dim_0_hash
 dim_1_hash
 dim_2_hash
 Open_FH
+Group_opts_check
+Run_group
+Element_group_hash
 Commandline_check
 Format_check_fasta
 Format_check_fasta_paths
@@ -461,6 +465,97 @@ sub Open_FH opens a file for writing and prints out a header, if supplied\n\n/;
 	$fileout->autoflush(1);
 	print $fileout "$header" if (defined $header);
 	return($fileout);
+}
+
+# checks and sets defaults for all options that control how elements are grouped, so that starfish group,
+# subfamily and cargotype share the same defaults. returns an error message if an option is not valid
+sub Group_opts_check {
+	my ($opts) = @_;
+	if (defined $opts->{'feat'}) {
+		return("\nError: the file provided to --feat does not exist\n") if (! -f $opts->{'feat'});
+	}
+	if (not defined $opts->{'method'}) {
+		$opts->{'method'} = 'average';
+	} elsif ($opts->{'method'} ne 'average' && $opts->{'method'} ne 'mcl') {
+		return("\nError: --method must be either 'average' or 'mcl'\n");
+	}
+	if (not defined $opts->{'linkpid'}) {
+		$opts->{'linkpid'} = 80;
+	} elsif (($opts->{'linkpid'} < 0) || ($opts->{'linkpid'} > 100)) {
+		return("\nError: --linkpid must be between 0 and 100\n");
+	}
+	if (not defined $opts->{'linkcov'}) {
+		$opts->{'linkcov'} = 0.8;
+	} elsif (($opts->{'linkcov'} < 0) || ($opts->{'linkcov'} > 1)) {
+		return("\nError: --linkcov must be between 0 and 1\n");
+	}
+	if (not defined $opts->{'support'}) {
+		$opts->{'support'} = 0.5;
+	} elsif (($opts->{'support'} <= 0) || ($opts->{'support'} > 1)) {
+		return("\nError: --support must be greater than 0 and at most 1\n");
+	}
+	if (not defined $opts->{'infl'}) {
+		$opts->{'infl'} = 1.5;
+	} elsif ($opts->{'infl'} <= 1) {
+		return("\nError: --infl must be greater than 1\n");
+	}
+	$opts->{'hapset'} = 1 if (defined $opts->{'happid'} || defined $opts->{'hapcov'} || defined $opts->{'nohap'});
+	if (defined $opts->{'nohap'} && (defined $opts->{'happid'} || defined $opts->{'hapcov'})) {
+		return("\nError: --nohap cannot be combined with --happid or --hapcov\n");
+	}
+	if (not defined $opts->{'happid'}) {
+		$opts->{'happid'} = 98;
+	} elsif (($opts->{'happid'} < 0) || ($opts->{'happid'} > 100)) {
+		return("\nError: --happid must be between 0 and 100\n");
+	}
+	if (not defined $opts->{'hapcov'}) {
+		$opts->{'hapcov'} = 0.98;
+	} elsif (($opts->{'hapcov'} < 0) || ($opts->{'hapcov'} > 1)) {
+		return("\nError: --hapcov must be between 0 and 1\n");
+	}
+	return(undef);
+}
+
+# runs starfish group on a .pairs.tsv file, using options that were checked with Group_opts_check
+sub Run_group {
+	my ($opts, $pairsFile, $elementFile) = @_;
+	my $starfishDIR = dirname(abs_path($0))."/..";
+	my @command = ($^X, "-I", "$starfishDIR/lib", "$starfishDIR/main/group", "-s", $pairsFile, "-e", $elementFile, "-o", $opts->{'outdir'}, "-T", $opts->{'threads'});
+	foreach my $opt ('idtag', 'method', 'linkpid', 'linkcov', 'support', 'infl') {
+		push @command, "--$opt", $opts->{$opt};
+	}
+	push @command, "--feat", $opts->{'feat'} if (defined $opts->{'feat'});
+
+	# haplotype options only apply to cargo
+	if ($opts->{'cargo'}) {
+		if (defined $opts->{'nohap'}) {
+			push @command, "--nohap";
+		} else {
+			push @command, "--happid", $opts->{'happid'}, "--hapcov", $opts->{'hapcov'};
+		}
+	}
+	my ($failcheck) = system(@command);
+	if ($failcheck != 0) {
+		my $datestring = localtime();
+		die("[$datestring] error: could not group the elements in $pairsFile, exiting..\n");
+	}
+}
+
+# reads in a 2 column tsv: elementID, groupID, e.g., the .tsv file output by starfish group
+sub Element_group_hash {
+	my ($groupFile) = @_;
+	my %element2group;
+	open(my $IN, '<', $groupFile) or die("\nError: can't open $groupFile for reading\n");
+	while (my $line = <$IN>) {
+		chomp $line;
+		next if ($line =~ m/^#/ || $line =~ m/^\s*$/);
+		my @cols = split/\t/, $line;
+		if (scalar @cols != 2) {
+			die("\nError: expected 2 tab-separated columns (elementID, groupID) in $groupFile, but found ".scalar(@cols)." on this line:\n$line\nMCL-formatted group files are not supported here as of v2.0, please provide the .tsv file output by starfish subfamily, cargotype or group\n");
+		}
+		$element2group{$cols[0]} = $cols[1];
+	}
+	return(\%element2group);
 }
 
 sub Commandline_check {
