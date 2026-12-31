@@ -64,7 +64,7 @@ main: {
 	my %opts;
 	GetOptions(\%opts, 
 		'bed|b=s',
-		'thresh|t=f',
+		'thresh|t=s',
 		'prefix|x=s',
 		'outdir|o=s',
 		'field|f=s',
@@ -73,7 +73,7 @@ main: {
 		'group|g=s',
 		'dereplicated|d=s',
 		'list|l=s',
-		'h|help');
+		'h|help') or usage("\nError: could not read the switches provided, see the message above\n");
 	Opts_check(\%opts);
 
 	#######################################

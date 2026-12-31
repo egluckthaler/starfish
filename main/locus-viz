@@ -112,25 +112,26 @@ main: {
 		'nucmeropts=s',
 		'deltafilteropts=s',
 		'minimapopts=s',
+		'ticks|t=i',
 		'gff|g=s',
 		'force',
 		'dedup',
 		'featureID',
 		'regionOrder',
 		'nocap',
-		'h|help');
+		'h|help') or usage("\nError: could not read the switches provided, see the message above\n");
 	Opts_check(\%opts);
 
 	# check dependencies
 	my @commandlines;
-	if ($opts{'aligner'} eq 'nucmer') {
+	if (defined $opts{'aligner'} && $opts{'aligner'} eq 'nucmer') {
 		@commandlines = ("nucmer", "delta-filter", "show-coords");
 		print "Key parameters:
 nucmer                 $opts{nucmeropts} -T $opts{threads}
 delta-filter           $opts{deltafilteropts}\n\n";
 	}
 	
-	if ($opts{'aligner'} eq 'minimap2') {
+	if (defined $opts{'aligner'} && $opts{'aligner'} eq 'minimap2') {
 		@commandlines = ("minimap2");
 		print "Key parameters:
 minimap2               $opts{minimapopts} -t $opts{threads}\n\n";
@@ -285,7 +286,7 @@ minimap2               $opts{minimapopts} -t $opts{threads}\n\n";
 		my $configFiles;
 		if ($opts{'mode'} eq 'element' || $opts{'mode'} eq 'schematic') {
 			($configFiles) = Print_config_files($elementList, $starshipFeatures, $starshipCoords, \%contig2gene, $seq2gc, $opts{'upstream'}, $opts{'downstream'}, $opts{'mode'}, $opts{'ticks'}, $opts{'prefix'}, $opts{'outdir'});
-			Filter_links($elementList, $starshipCoords, $opts{'upstream'}, $opts{'downstream'}, $opts{'mode'}, $opts{'aligner'}, $opts{'prefix'}, $opts{'outdir'});
+			Filter_links($elementList, $starshipCoords, $opts{'upstream'}, $opts{'downstream'}, $opts{'mode'}, $opts{'aligner'}, $opts{'prefix'}, $opts{'outdir'}) if ($opts{'mode'} eq 'element'); # there are no alignments to filter if --mode schematic
 			Execute_gggenomes($configFiles, $opts{'mode'}, $opts{'aligner'}, $opts{'units'}, $opts{'outdir'});
 		} elsif ($opts{'mode'} eq 'region') {
 			foreach my $regionID (nsort keys %{$regionCoords}) {
@@ -321,7 +322,9 @@ sub Execute_gggenomes {
 		# type of linkline to read in will depend on aligner
 		# read_blast() function of gggenomes is unpredictably buggy: 
 		my $linkLine;
-		if ($ALIGNER eq 'nucmer') {
+		if ($MODE eq 'schematic') {
+			$linkLine = ""; # there are no alignments to read in
+		} elsif ($ALIGNER eq 'nucmer') {
 			$linkLine = "linkFeats = read_links(\"$altConfig\", format = 'blast')"
 		} elsif ($ALIGNER eq 'minimap2') {
 			$linkLine = "linkFeats = read_links(\"$altConfig\", format = 'paf')"
@@ -345,8 +348,7 @@ regionTicks = utils::read.table(\"$altConfig\", header = T, sep = '\t')
 
 lengthFrac = floor(as.integer(regionSeqs\$length) \/ 100) # may have to adjust this divisor to fit everything into the same frame
 
-schematic <- gggenomes(genes = regionGenes, seqs = regionSeqs, feats = regionFeats) +
-  add_feats(regionTicks) +
+schematic <- gggenomes(genes = regionGenes, seqs = regionSeqs, feats = regionFeats) %>% add_feats(ticks=regionTicks) +
   geom_seq(linewidth = 3, alpha = 0.4, color = "#ff0000") +
   geom_seq(linewidth = 0.5) +
   geom_bin_label() +
@@ -355,7 +357,7 @@ schematic <- gggenomes(genes = regionGenes, seqs = regionSeqs, feats = regionFea
   geom_gene_tag(aes(label=name), nudge_y=0.25, check_overlap = FALSE) +
   geom_feat(alpha=.6, linewidth=10, position="identity") +
   geom_feat_text(aes(label=type), nudge_y=-0.3, check_overlap = TRUE) +
-  geom_feat_text(data=feats(regionTicks), aes(label=feat_id), nudge_y=-0.25, check_overlap = TRUE, size = 1.5) +
+  geom_feat_text(data=feats(ticks), aes(label=feat_id), nudge_y=-0.25, check_overlap = TRUE, size = 1.5) +
   theme_void() + 
   theme(plot.margin = unit(c(0.1,0.1,0.1,0.1), "cm"))
 ggsave(\"$outPNG\", plot = schematic, units = "px", height = 200, width = lengthFrac)

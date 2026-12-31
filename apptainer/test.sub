@@ -4,8 +4,10 @@
 #   condor_submit test.sub
 # The job exits non-zero if any tutorial step or output check fails; see test.out and test.err.
 
-# use the image published by the apptainer_build workflow
-container_image = oras://ghcr.io/egluckthaler/starfish:latest
+# use the image published by the apptainer_build workflow for the starfish version being
+# tested. "latest" is the newest final release, which can be older than this tutorial,
+# so update the version number here with each release
+container_image = oras://ghcr.io/egluckthaler/starfish:2.0.0
 universe = container
 
 # run the tutorial script with the container's bash

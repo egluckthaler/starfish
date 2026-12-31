@@ -23,7 +23,7 @@ TIP: If you set up ```starfish```'s command auto-completion, you can use the tab
 |:---|:---|
 |flank| Determined by aligning the flanking sequence of an element with the flanking sequence of an empty target site. Indicates that candidate direct repeats corresponding to the target site could be found at the 5' and 3' ends of the element. Typically indicative of a clean insertion site. Output by ```starfish flank```, which was retired in v1.2.0 because its boundary calls were unreliable. Elements annotated with earlier versions may still carry this boundary type, and ```starfish summarize --flank``` still reads its output|
 |insert| Determined by aligning the flanking sequence of an element with the flanking sequence of an empty target site. Indicates that while an empty site was found, no direct repeats could be annotated. Typically indicative of a messy insertion site. Output by ```starfish insert```|
-|extend| Determined by aligning a known element to the sequence downstream of an unaffiliated captain Output by ```starfish extend```|
+|extend| Determined by aligning a known element to the sequence downstream of an unaffiliated captain. Output by ```starfish extend```, which was retired in v2.0.1. Elements annotated with earlier versions may still carry this boundary type|
 
 ## *Starship* classification framework
 
@@ -808,46 +808,8 @@ Haplotypes are near identical copies of the same element. When grouping cargotyp
 Each run writes quality control files that make edge cases visible. The ```.group_qc.tsv``` file reports, for each group, the fraction of its pairs that are linked, the min and median identity and coverage of its pairs, the number of non-transitive triplets (A linked to B and B linked to C, but A not linked to C), and the number of bridge elements, whose removal would split the group's links into pieces. The ```.element_qc.tsv``` file reports, for each element, the fraction of its own group it is linked to, the other group it is most linked to, and flags elements that are 'weak' (linked to less than ```--support``` of its own group), 'ambiguous' (linked to another group almost as well as to its own), 'bridge' elements, and 'singleton's. Output files are named after ```--sim``` (without .pairs.tsv), followed by ```S<support>``` for average linkage or ```I<infl>``` for mcl, e.g., ```macpha6.cargotype.S0.5.tsv```.
 
 ## ```extend```
-```
-usage: starfish extend [args]
 
-extend downstream element boundary using BLASTn alignments.
-
-Required:
--a, --assembly    FILE   2 column tsv with: genomeID, path to assembly FASTA.
--q, --query       FILE   BED file with feature coordinates of mobile elements.
-                         (output by starfish summarize)
--t, --target      FILE   BED file with coordinates of candidate captains.
-                         (output by starfish sketch)
--i, --idtag       STR    tag used to identify candidate captains in --target.
--g, --group       FILE   MCL-formatted group file with captain geneIDs.
--x, --prefix      STR    prefix for naming all output files.
--o, --outdir      DIR    output directory.
-
-Required, with defaults:
---hsp             INT    min HSP length for BLASTn alignments.
-                         (default: 5000)
---pid             INT    min percent identity of HSPs.
-                         (default: 90)
---gap             INT    max gap between adjacent HSPs before extension terminates.
-                         (in bp; default: 20000)
---max             INT    max length of extended elements.
-                         (in bp; default: 1000000)
---min             INT    min length of extended elements.
-                         (in bp; default: 6000)
---blastopts       STR    options to pass to BLASTn.
-                         (default: '-task dc-megablast -evalue 0.0001
-                         -max_target_seqs 1000000')
---upstream        INT    bp to begin aligning upstream of captains.
-                         (default: 10000)
-
-Optional:
--h, --help               print more details and exit
-```
-
-This command annotates genomic regions that are or most likely have been elements based on similarity to known elements. It uses ```blastn``` to search for elements and element fragments that could not be recovered using the Element Finder and Classifier module. The universal principal of 'garbage in, garbage out' could not be more true for this command: please ensure that all elements in the provided ```--query``` file are high confidence elements or else you will propagate low quality element predictions throughout your dataset. 
-
-First, the flanking regions of all unaffiliated captain genes in ```--target``` will be progressively aligned to the flanking regions of known captains with either an 'insert' or 'flank' boundary in ```--query```. Alignments begin ```--upstream``` bp from the 5' end of the captain-coding genes, and only captains part of the same homologous group in the ```--group``` file will be compared to each other. The script will progressively align HSPs starting from the target captain's 5' upstream and moving in the 3' downstream direction until a gap greater than ```--gap``` is encountered between adjacent HSPs. Captains nested within known elements are not aligned, even if present in ```--target```: this often leads to false positive boundary estimates
+This command was retired in v2.0.1. Element boundaries are predicted with ```starfish insert```. ```main/extend``` is kept in the repository in case it is brought back.
 
 ## ```coverage```
 ```

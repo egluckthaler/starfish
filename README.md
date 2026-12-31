@@ -32,9 +32,9 @@ The ```starfish``` workflow is organized into three main modules: Gene Finder, E
 * *Starships* are now classified into families, subfamilies and cargotypes with three new commands. `starfish family` places captains on a reference phylogeny of 1,028 captains, replacing the HMM search. `starfish subfamily` replaces naves, and `starfish cargotype` replaces k-mer based haplotypes with nucleotide-based comparisons.
 * `starfish subfamily` and `starfish cargotype` group elements by average linkage on an explicit criterion of 80% identity over 80% of the longer sequence. Both do this by calling `starfish group`, which can also be used to regroup elements with other thresholds. Groups are now written to a `.tsv` file, which `starfish dereplicate` and `starfish cargo` read in place of an MCL-formatted file.
 * `starfish structurefilter` is a new optional command that filters candidate proteins by structural similarity to a reference structure. It needs `foldseek`, which is [installed separately](docs/installation.md#additional-dependencies).
-* The default minimum element length is now 6 kb instead of 15 kb in `starfish insert` and `starfish extend`.
+* The default minimum element length is now 6 kb instead of 15 kb in `starfish insert`.
 * `starfish dereplicate` is faster and gives identical results on repeated runs.
-* `starfish dereplicate-hood` and `starfish sim --mode element` are retired, and the old captain references moved to `db/legacy/`.
+* `starfish dereplicate-hood`, `starfish sim --mode element` and, as of v2.0.1, `starfish extend` are retired, and the old captain references moved to `db/legacy/`.
 * See the [release notes](https://github.com/egluckthaler/starfish/releases/tag/v2.0.0) for all breaking changes before you update an existing analysis.
 
 ## Quick install with conda
@@ -69,7 +69,7 @@ Many ```starfish``` commands have dependencies that are stand-alone programs in 
 | Command | Dependency | Citation |
 |:---:|:---:|:---|
 |`annotate`, `augment`| `metaeuk`, `hmmer`, `bedtools` | [Karin et al. 2020](https://pubmed.ncbi.nlm.nih.gov/32245390/), [Eddy 2011](https://pubmed.ncbi.nlm.nih.gov/22039361/), [Quinlan and Hall 2010](https://pubmed.ncbi.nlm.nih.gov/20110278/) |
-|`insert`, `extend`| `blastn`, `mummer4` | [Camacho et al. 2009](https://pubmed.ncbi.nlm.nih.gov/20003500/), [Marcais et al 2018](https://pubmed.ncbi.nlm.nih.gov/29373581/) |
+|`insert`| `blastn`, `mummer4` | [Camacho et al. 2009](https://pubmed.ncbi.nlm.nih.gov/20003500/), [Marcais et al 2018](https://pubmed.ncbi.nlm.nih.gov/29373581/) |
 |`coverage`| `strobealign`, `minimap2`, `samtools`, `bedtools` | [Sahlin 2022](https://doi.org/10.1186/s13059-022-02831-7), [Li 2018](https://pubmed.ncbi.nlm.nih.gov/29750242/), [Danecek et al. 2021](https://pmc.ncbi.nlm.nih.gov/articles/PMC7931819/), [Quinlan and Hall 2010](https://pubmed.ncbi.nlm.nih.gov/20110278/) |
 |`family`| `epa-ng`, `gappa`, `mafft` | [Barbera et al. 2019](https://pmc.ncbi.nlm.nih.gov/articles/PMC6368480/), [Czech et al. 2020](https://pmc.ncbi.nlm.nih.gov/articles/PMC7214027/), [Katoh and Standley](https://pubmed.ncbi.nlm.nih.gov/23329690/) |
 |`subfamily`| `blastn` | [Camacho et al. 2009](https://pubmed.ncbi.nlm.nih.gov/20003500/) |

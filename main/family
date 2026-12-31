@@ -93,7 +93,7 @@ main: {
 		'graft',
 		'graftEach|grafteach',
 		'force|f',
-		'h|help');
+		'h|help') or usage("\nError: could not read the switches provided, see the message above\n");
 	Opts_check(\%opts);
 
 	# check dependencies. reclassifying only re-runs gappa
