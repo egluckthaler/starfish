@@ -202,7 +202,7 @@ Outputs a list of mutually exclusive genomic neighbourhoods that contain the que
 
 To help identify neighbourhoods of interest, tags specified in the ```--rules``` file are used to print out a list of neighbourhoodIDs that contain genes annotated with the specified tags. Tags correspond to those in the tag column of the output BED file. Each rule should consist of a string of comma-separated tags, and each line in ```--rules``` should contain 1 rule.
 
-# Element Finder module
+# Element Finder and Classifier module
 
 ## ```insert```
 ```
@@ -308,9 +308,7 @@ Optional:
 -h, --help               print more details and exit.
 ```
 
-This command summarizes and consolidates the output of the Element Finder module. It identifies all candidate Starship elements from ```--bed``` that have predicted boundary features, will choose the boundary feature that is closest to the captain \(if multiple boundary features are present\), will identify any elements that are nested or overlap each other by at least 1 bp, will print all elements to a new BED file, and will then print out their nucleic acid sequence. Relevant metadata, such as DRs and TIRs associated with each named element will be printed out to a summary file. Any features that are not assigned to an element \(e.g., unaffiliated candidate captains\) will not be printed out. Genes part of nested or overlapping elements will be assigned multiple elementIDs. Element regions are populated with gene features parsed from ```--gff```. For reproducibility, this command will also assign names to all insertion sites as follows ```<genomeID><SEP><count>``` and will print out a new ```.named.stats``` file with these names.
-
-# Region Finder module
+This command summarizes and consolidates the output of the Element Finder and Classifier module. It identifies all candidate Starship elements from ```--bed``` that have predicted boundary features, will choose the boundary feature that is closest to the captain \(if multiple boundary features are present\), will identify any elements that are nested or overlap each other by at least 1 bp, will print all elements to a new BED file, and will then print out their nucleic acid sequence. Relevant metadata, such as DRs and TIRs associated with each named element will be printed out to a summary file. Any features that are not assigned to an element \(e.g., unaffiliated candidate captains\) will not be printed out. Genes part of nested or overlapping elements will be assigned multiple elementIDs. Element regions are populated with gene features parsed from ```--gff```. For reproducibility, this command will also assign names to all insertion sites as follows ```<genomeID><SEP><count>``` and will print out a new ```.named.stats``` file with these names.
 
 ## ```family```
 ```
@@ -372,6 +370,184 @@ Every query that is not assigned is written as ```unassigned``` in the .family.t
 
 By default each assignment is also scored with 100 bootstrap replicates of the reference alignment columns. This is the slowest part of the command and scales with the number of replicates rather than the number of queries, so ```--support 0``` turns it off. Branch support values from the reference tree are reported as well, but are better read as context than used as a filter.
 
+## ```subfamily```
+```
+usage: starfish subfamily [args]
+
+group elements into subfamilies by similarity between their 5' terminal regions.
+
+Required:
+-b, --bed           FILE   BED file with feature coordinates of mobile elements.
+                           (output by starfish summarize)
+-a, --assembly      FILE   2 column tsv: genomeID, path to assembly FASTA.
+-f, --family        FILE   2 column tsv: elementID or captainID, familyID.
+                           (e.g., the .family.txt file output by starfish family)
+-r, --region        STR    part of the 5' terminal region to compare,
+                           either 'downstream', 'captain' or 'spacer'.
+                           'downstream': the first --length bp downstream of
+                           the 5' terminus, i.e., the first --length bp inside
+                           the element.
+                           'captain': the first --length bp of the captain
+                           coding region, starting at its start codon. genomic
+                           DNA is used, so introns are included. the only
+                           option for captains with no element boundaries.
+                           'spacer': all sequence between the 5' terminus and
+                           the captain start codon.
+                           all regions are oriented 5' to 3' with respect to
+                           the captain, so that elements on either strand are
+                           directly comparable. one region per run.
+-x, --prefix        STR    prefix for naming all output files.
+-o, --outdir        DIR    output directory.
+
+Required, with defaults:
+--length            INT    length in bp of the region to compare.
+                           (default: 1000; ignored if --region spacer)
+--minlength         INT    min length in bp of a 'spacer' region to compare.
+                           (default: 100)
+--minid             FLT    min identity of an individual alignment for it to
+                           count towards the coverage of a pair. alignments
+                           below this identity are ignored entirely.
+                           (default: 0.8)
+-T, --threads       INT    number of threads.
+                           (default: 1)
+
+Required, with defaults, for grouping elements:
+-i, --idtag         STR    string used as a prefix to name subfamilies.
+                           (default: sf)
+-m, --method        STR    clustering method, either 'average' or 'mcl'.
+                           (default: average)
+--linkpid           INT    min percent identity for a pair to be linked. has
+                           no effect if below --minid.
+                           (default: 80)
+--linkcov           FLT    min coverage of the longer sequence of a pair for
+                           the pair to be linked [0-1].
+                           (default: 0.8)
+-S, --support       FLT    min fraction of linked pairs between two groups for
+                           them to be merged, if --method average (0-1].
+                           (default: 0.5)
+-I, --infl          FLT    inflation parameter, if --method mcl.
+                           (default: 1.5)
+
+Optional:
+--feat              FILE   .feat file.
+                           (output by starfish summarize; adds element length
+                           and boundary type to the nodes file)
+-t, --tempdir       DIR    directory for writing temporary files.
+                           (default: --outdir)
+-h, --help                 print more details and exit.
+```
+
+Subfamilies are lineages of elements within a family that share at least 80% nucleotide identity over at least 80% of the longer sequence of either the first 1000 bp downstream of the 5' terminus, the first 1000 bp of the captain nucleotide sequence or the sequence between the 5' terminus and the captain start codon. This command measures pairwise nucleotide identity and coverage between elements of the same family, and then groups elements into subfamilies by running [```starfish group```](#group) on those measurements. Subfamilies delimited this way are groups that satisfy the 80:80 criterion; they are not constrained to be monophyletic on the captain phylogeny, and should not be described as such.
+
+The ```--region``` options are three homologous stretches of the 5' terminal region, any of which may be used to delimit subfamilies:
+
+- ```downstream```: the first ```--length``` bp downstream of the 5' terminus, i.e., the first ```--length``` bp inside the element, starting at the element boundary that lies upstream of the captain. Elements shorter than ```--length``` bp are not compared.
+- ```captain```: the first ```--length``` bp of the captain coding region, starting at its start codon. Genomic DNA is used, so any introns are included. Captains shorter than ```--length``` bp are not compared. This is the only option available for captains that have no element boundaries.
+- ```spacer```: all DNA between the 5' terminus and the base before the captain start codon. Its length varies per element; spacers shorter than ```--minlength``` bp are not compared.
+
+All regions are oriented 5' to 3' with respect to the captain, so elements on either strand are directly comparable. One region is compared per run.
+
+Elements are only ever compared with other elements of the same family. All elements with a captain are reported in the ```.elements.tsv``` file, including those that were not compared, so that no element is silently dropped: elements with no entry in ```--family``` are labeled 'unassigned'; elements whose region could not be retrieved are labeled 'failed', with the reason.
+
+Alignments are calculated with ```blastn```. Any individual alignment below ```--minid``` is discarded, so that divergent stretches cannot be stitched together into an apparently well covered pair. For each pair, the highest scoring set of non-overlapping alignments on a single strand is retained from those that remain, and identity and coverage are calculated across that set. Pairwise measurements are written to a ```.pairs.tsv``` file, which reports the identity and the coverage of both sequences for every pair of elements in the same family, including pairs with no alignment. By default, a pair is linked if at least 80% of the longer of the two sequences is covered (```--linkcov```) at 80% identity (```--linkpid```), i.e., the 80:80 criterion. Alignments below ```--minid``` were already discarded by then, so to link more diverged pairs, lower both ```--minid``` and ```--linkpid```. Every element is also compared with itself, so an element with no similarity to any other element is still grouped, as a subfamily of its own.
+
+The subfamily of each element is written to a 2 column .tsv file named after the grouping options, e.g., ```macpha6.subfamily.downstream.S0.5.tsv```, with the family and subfamily combined into a single ID such as ```CephalusFamily-sf0001```. This file can be used directly as the ```--group``` file of ```starfish cargotype```. Elements that could not be compared are listed as ```unassigned```, and are ignored by ```starfish cargotype```. See [```starfish group```](#group) for how elements are grouped and for the other files this command writes.
+
+## ```cargotype```
+```
+usage: starfish cargotype [args]
+
+group full length elements into cargotypes by similarity between their cargo.
+
+Required:
+-b, --bed           FILE   BED file with feature coordinates of mobile elements.
+                           (output by starfish summarize)
+-a, --assembly      FILE   2 column tsv: genomeID, path to assembly FASTA.
+-g, --group         FILE   2 column tsv: elementID or captainID, groupID.
+                           (e.g., the .tsv file output by starfish subfamily)
+                           only elements in the same group are compared, and
+                           'unassigned' elements are ignored.
+                           use subfamilyIDs to compare elements within
+                           subfamilies (recommended), or familyIDs to compare
+                           elements within families.
+-x, --prefix        STR    prefix for naming all output files.
+-o, --outdir        DIR    output directory.
+
+Required, with defaults:
+--minlength         INT    min length in bp of an element to compare.
+                           (default: 6000)
+--minid             FLT    min identity of a local alignment for it to count
+                           towards identity and coverage.
+                           (default: 0.8)
+--hsp               INT    min length in bp of a local alignment for it to
+                           count towards identity and coverage.
+                           (default: 100)
+--minrepeat         INT    min length of repeats to parse from --repeats.
+                           (default: 250)
+--minunmasked       FLT    min fraction of a cargo that must be left unmasked
+                           for that element to be compared.
+                           (default: 0.5)
+--nucmeropts        STR    options to pass to nucmer.
+                           (default: '--maxmatch --minmatch 15 --mincluster 40
+                           --breaklen 500')
+-T, --threads       INT    number of threads.
+                           (default: 1)
+
+Required, with defaults, for grouping elements:
+-i, --idtag         STR    string used as a prefix to name cargotypes.
+                           (default: ct)
+-m, --method        STR    clustering method, either 'average' or 'mcl'.
+                           (default: average)
+--linkpid           INT    min percent identity for a pair to be linked. has
+                           no effect if below --minid.
+                           (default: 80)
+--linkcov           FLT    min coverage of the longer sequence of a pair for
+                           the pair to be linked [0-1].
+                           (default: 0.8)
+-S, --support       FLT    min fraction of linked pairs between two groups for
+                           them to be merged, if --method average (0-1].
+                           (default: 0.5)
+-I, --infl          FLT    inflation parameter, if --method mcl.
+                           (default: 1.5)
+--happid            INT    min percent identity for two elements to be
+                           haplotypes of each other.
+                           (default: 98)
+--hapcov            FLT    min coverage of both sequences for two elements to
+                           be haplotypes of each other [0-1].
+                           (default: 0.98)
+
+Optional:
+--nohap                    do not collapse haplotypes before grouping.
+--feat              FILE   .feat file.
+                           (output by starfish summarize; adds element length
+                           and boundary type to the nodes file)
+-r, --repeats       FILE   2 column tsv: genome code, path to repeat GFF.
+                           (repeats will be masked before aligning cargo)
+-t, --tempdir       DIR    directory for writing temporary files.
+                           (default: --outdir)
+-h, --help                 print more details and exit.
+```
+
+Cargotypes are groups of full length elements within a subfamily that share extensive and meaningful similarity across their entire cargo region: elements of the same cargotype share >= 80% nucleotide identity across local alignments totalling >= 80% coverage of the longer of their two cargos. Cargotypes replace the k-mer based element haplotypes of starfish v1 (```starfish sim --mode element```); the term haplotype now only describes near identical copies of the same element, which are collapsed before grouping. This command measures pairwise nucleotide identity and coverage between the cargo of elements in the same group, and then groups elements into cargotypes by running [```starfish group```](#group) on those measurements.
+
+The cargo of an element is all DNA between the captain stop codon and the 3' terminus of the element, oriented 5' to 3' with respect to the captain so that elements on either strand are directly comparable. The 3' terminus is not trimmed. Only full length elements, i.e., elements with boundaries beyond their captain and at least ```--minlength``` bp long, are compared.
+
+Elements are only ever compared with other elements of the same group, as given by ```--group```, e.g., the .tsv file output by ```starfish subfamily```. Elements labeled ```unassigned``` in that file are ignored. Providing subfamilyIDs (recommended) compares elements within subfamilies; providing familyIDs compares elements within families. All elements with a captain are reported in the ```.elements.tsv``` file, including those that were not compared, so that no element is silently dropped: elements whose cargo could not be compared are labeled 'failed', with the reason (e.g., 'no_group', 'no_element_boundaries', 'element_shorter_than_minlength', 'cargo_mostly_masked').
+
+**Nested elements.** Any element whose coordinates lie entirely within the cargo of another element is masked with Ns in that element's cargo, and masked bases are excluded from both its cargo length and its coverage. An element that carries a nested element is therefore compared on its own cargo only, and will be placed in the same cargotype as an otherwise identical element that lacks the nested element. Nested elements are compared separately, as elements in their own right. The IDs of the nested elements in each element's cargo and the number of masked bases are reported in the ```.elements.tsv``` file, so that elements of the same cargotype that differ by a nested insertion can still be told apart.
+
+**Repeats and transposable elements.** Smaller repeats and transposable elements inflate the similarity between the cargo of two elements that otherwise have nothing in common, and an element that has picked up extra repeat copies looks less similar to its twin than it is. Supply ```--repeats```, a 2 column tsv of genome code and path to a repeat GFF (the same file ```starfish dereplicate``` takes), and every annotated repeat of at least ```--minrepeat``` bp that overlaps a cargo is masked with Ns exactly as a nested element is, and is likewise excluded from both cargo length and coverage. Every feature line of the GFF is used regardless of its type, and only contigs that carry an element are read. The ```.elements.tsv``` file reports ```maskedLength``` alongside ```nestedMaskedLength``` and ```repeatMaskedLength```, so the two causes can be told apart; ```maskedLength``` counts every N in the cargo, so it also includes assembly gaps and can exceed the other two added together.
+
+Masking is per element, so the repeat annotation should be as complete for one genome as for another. If a repeat is annotated in one element and missed in its partner, the masked copy cannot align, and the partner loses that stretch from its coverage even though its own sequence is intact. Symmetric annotation costs nothing: when both copies are masked, both numerator and denominator shrink together and the pair's coverage is unchanged.
+
+Masking too hard is its own hazard: coverage measured on the small unmasked remainder of a cargo that is mostly repeat is unreliable, and can place two elements in the same cargotype on the strength of a few shared genes. An element whose unmasked cargo falls below ```--minunmasked``` (default 0.5) of its cargo length is therefore not compared, and is reported as 'failed' with reason 'cargo_mostly_masked'. Use ```--minunmasked 0``` to compare them anyway. ```starfish subfamily``` deliberately has no equivalent option: its regions are the termini, which are themselves repeat-like and are frequently annotated as repeats, so masking them would remove the very signal that subfamilies are defined on.
+
+All cargo sequences of a group are aligned against each other with ```nucmer``` (by default ```--maxmatch --minmatch 15 --mincluster 40 --breaklen 500```, so that identical or repeated cargo is not missed and diverged stretches are still seeded), keeping local alignments of at least ```--minid``` identity and ```--hsp``` bp. Coverage is the fraction of each cargo's unmasked bases covered by the union of those alignments, so a stretch of cargo that matches more than one place in the other element counts once, and only once. Identity is taken per base: each covered base takes the identity of the best alignment covering it, and the mean is weighted across the covered bases of both elements. Alignments on both strands are considered, so an inverted stretch of cargo still counts. Pairwise measurements are written to a ```.pairs.tsv``` file, for every pair of elements in the same group, including pairs with no alignment. A pair is linked only if at least 80% of the longer of the two cargos is covered (```--linkcov```) at 80% identity (```--linkpid```), so that a short cargo contained within a long one does not link to it. Every element is also compared with itself, so an element with no similarity to any other element is still grouped, as a cargotype of its own.
+
+The cargotype of each element is written to a 2 column .tsv file named after the grouping options, e.g., ```macpha6.cargotype.S0.5.tsv```, with an ID such as ```CephalusFamily-sf0001-ct0001```. Elements that could not be compared are listed with the ID they have in ```--group```, e.g., ```CephalusFamily-sf0001```. This file can be used directly as input to ```starfish dereplicate --element``` and ```starfish cargo --group```.
+
+# Region Finder module
+
 ## ```dereplicate```
 ```
 usage: starfish dereplicate [args]
@@ -379,8 +555,8 @@ usage: starfish dereplicate [args]
 situate element, site, and frag region genotypes in genomic regions using flanking orthologs.
 
 Required:
--e, --element       FILE   MCL-formatted group file with element IDs.
-                           (e.g., output by starfish group)
+-e, --element       FILE   2 column tsv: elementID, groupID.
+                           (e.g., the .tsv file output by starfish cargotype)
 -t, --tagged        FILE   BED or GFF file of genes commonly found in elements
                            but not currently associated with any elements.
                            (e.g., non-captain tyrs)
@@ -487,67 +663,6 @@ Optional:
 
 As of v2.0, ```sim``` is no longer listed in ```starfish```'s usage, because captains are now classified with ```starfish family``` and ```starfish subfamily```; it still runs when called directly. This command facilitates pairwise k-mer comparisons between captain sequences using ```sourmash noabund```. Comparisons can either be based on nucleotide or predicted amino acid sequences. ```--mode element```, which compared whole elements by k-mers to define haplotypes, was removed in v2.0: use ```starfish cargotype``` to compare the cargo of elements instead. All possible comparisons will be printed out, even those with 0% similarity. Providing a ```--restrict``` file will restrict comparisons to only those regionIDs listed together on the same line
 
-## ```subfamily```
-```
-usage: starfish subfamily [args]
-
-calculate pairwise similarity between the 5' terminal regions of elements.
-
-Required:
--b, --bed           FILE   BED file with feature coordinates of mobile elements.
-                           (output by starfish summarize)
--a, --assembly      FILE   2 column tsv: genomeID, path to assembly FASTA.
--f, --family        FILE   2 column tsv: elementID or captainID, familyID.
-                           (e.g., the .family.txt file output by starfish family)
--r, --region        STR    part of the 5' terminal region to compare,
-                           either 'downstream', 'captain' or 'spacer'.
-                           'downstream': the first --length bp downstream of
-                           the 5' terminus, i.e., the first --length bp inside
-                           the element.
-                           'captain': the first --length bp of the captain
-                           coding region, starting at its start codon. genomic
-                           DNA is used, so introns are included. the only
-                           option for captains with no element boundaries.
-                           'spacer': all sequence between the 5' terminus and
-                           the captain start codon.
-                           all regions are oriented 5' to 3' with respect to
-                           the captain, so that elements on either strand are
-                           directly comparable. one region per run.
--x, --prefix        STR    prefix for naming all output files.
--o, --outdir        DIR    output directory.
-
-Required, with defaults:
---length            INT    length in bp of the region to compare.
-                           (default: 1000; ignored if --region spacer)
---minlength         INT    min length in bp of a 'spacer' region to compare.
-                           (default: 100)
---minid             FLT    min identity of an individual alignment for it to
-                           count towards the coverage of a pair. alignments
-                           below this identity are ignored entirely.
-                           (default: 0.8)
--T, --threads       INT    number of threads.
-                           (default: 1)
-
-Optional:
--t, --tempdir       DIR    directory for writing temporary files.
-                           (default: --outdir)
--h, --help                 print more details and exit.
-```
-
-Subfamilies are lineages of elements within a family that share at least 80% nucleotide identity over at least 80% of the longer sequence of either the first 1000 bp downstream of the 5' terminus, the first 1000 bp of the captain nucleotide sequence or the sequence between the 5' terminus and the captain start codon. This command does not assign subfamilies itself: it measures pairwise nucleotide identity and coverage between elements of the same family, and writes those measurements for a grouping tool (e.g., ```starfish group```) to cluster. Subfamilies delimited this way are groups that satisfy the 80:80 criterion; they are not constrained to be monophyletic on the captain phylogeny, and should not be described as such.
-
-The ```--region``` options are three homologous stretches of the 5' terminal region, any of which may be used to delimit subfamilies:
-
-- ```downstream```: the first ```--length``` bp downstream of the 5' terminus, i.e., the first ```--length``` bp inside the element, starting at the element boundary that lies upstream of the captain. Elements shorter than ```--length``` bp are not compared.
-- ```captain```: the first ```--length``` bp of the captain coding region, starting at its start codon. Genomic DNA is used, so any introns are included. Captains shorter than ```--length``` bp are not compared. This is the only option available for captains that have no element boundaries.
-- ```spacer```: all DNA between the 5' terminus and the base before the captain start codon. Its length varies per element; spacers shorter than ```--minlength``` bp are not compared.
-
-All regions are oriented 5' to 3' with respect to the captain, so elements on either strand are directly comparable. One region is compared per run.
-
-Elements are only ever compared with other elements of the same family. All elements with a captain are reported in the ```.elements.tsv``` file, including those that were not compared, so that no element is silently dropped: elements with no entry in ```--family``` are labeled 'unassigned'; elements whose region could not be retrieved are labeled 'failed', with the reason.
-
-Alignments are calculated with ```blastn```. Any individual alignment below ```--minid``` is discarded, so that divergent stretches cannot be stitched together into an apparently well covered pair. For each pair, the highest scoring set of non-overlapping alignments on a single strand is retained from those that remain, and identity and coverage are calculated across that set. Pairwise measurements are written to a ```.pairs.tsv``` file, which reports the identity and the coverage of both sequences for every pair of elements in the same family, including pairs with no alignment, for ```starfish group``` to cluster. With ```starfish group```'s defaults, a pair is linked if at least 80% of the longer of the two sequences is covered by alignments of at least ```--minid``` identity, i.e., the 80:80 criterion. Every element is also compared with itself, so an element with no similarity to any other element is still grouped, as a subfamily of its own.
-
 ## ```structurefilter```
 ```
 usage: starfish structurefilter [args]
@@ -622,73 +737,11 @@ The lowest scoring captain reached 773 bits at an e-value of 3.1e-15 and the hig
 
 Every query is reported in the ```.tsv``` file with its status ('passed', 'failed' or 'skipped'), the reason it did not pass, and the scores of its best alignment, whether it passed or not. A run in which the best failure sits just below the threshold is therefore easy to spot, and is worth a look by hand.
 
-## ```cargotype```
-```
-usage: starfish cargotype [args]
-
-calculate pairwise similarity between the cargo of full length elements.
-
-Required:
--b, --bed           FILE   BED file with feature coordinates of mobile elements.
-                           (output by starfish summarize)
--a, --assembly      FILE   2 column tsv: genomeID, path to assembly FASTA.
--g, --group         FILE   2 column tsv: elementID or captainID, groupID.
-                           only elements in the same group are compared.
-                           use subfamilyIDs to compare elements within
-                           subfamilies (recommended), or familyIDs to compare
-                           elements within families.
--x, --prefix        STR    prefix for naming all output files.
--o, --outdir        DIR    output directory.
-
-Required, with defaults:
---minlength         INT    min length in bp of an element to compare.
-                           (default: 6000)
---pid               INT    min perc identity of a local alignment for it to
-                           count towards identity and coverage.
-                           (default: 80)
---hsp               INT    min length in bp of a local alignment for it to
-                           count towards identity and coverage.
-                           (default: 100)
---minrepeat         INT    min length of repeats to parse from --repeats.
-                           (default: 250)
---minunmasked       FLT    min fraction of a cargo that must be left unmasked
-                           for that element to be compared.
-                           (default: 0.5)
---nucmeropts        STR    options to pass to nucmer.
-                           (default: '--maxmatch --minmatch 15 --mincluster 40
-                           --breaklen 500')
--T, --threads       INT    number of threads.
-                           (default: 1)
-
-Optional:
--r, --repeats       FILE   2 column tsv: genome code, path to repeat GFF.
-                           (repeats will be masked before aligning cargo)
--t, --tempdir       DIR    directory for writing temporary files.
-                           (default: --outdir)
--h, --help                 print more details and exit.
-```
-
-Cargotypes are groups of full length elements within a subfamily that share extensive and meaningful similarity across their entire cargo region: elements of the same cargotype share >= 80% nucleotide identity across local alignments totalling >= 80% coverage of the longer of their two cargos. Cargotypes replace the k-mer based element haplotypes of starfish v1 (```starfish sim --mode element```); the term haplotype now only describes near identical copies of the same element, and is not computed by starfish. This command does not assign cargotypes itself: it measures pairwise nucleotide identity and coverage between the cargo of elements in the same group, and writes those measurements for a grouping tool (e.g., ```starfish group```) to cluster.
-
-The cargo of an element is all DNA between the captain stop codon and the 3' terminus of the element, oriented 5' to 3' with respect to the captain so that elements on either strand are directly comparable. The 3' terminus is not trimmed. Only full length elements, i.e., elements with boundaries beyond their captain and at least ```--minlength``` bp long, are compared.
-
-Elements are only ever compared with other elements of the same group, as given by ```--group```. Providing subfamilyIDs (recommended) compares elements within subfamilies; providing familyIDs compares elements within families. All elements with a captain are reported in the ```.elements.tsv``` file, including those that were not compared, so that no element is silently dropped: elements whose cargo could not be compared are labeled 'failed', with the reason (e.g., 'no_group', 'no_element_boundaries', 'element_shorter_than_minlength', 'cargo_mostly_masked').
-
-**Nested elements.** Any element whose coordinates lie entirely within the cargo of another element is masked with Ns in that element's cargo, and masked bases are excluded from both its cargo length and its coverage. An element that carries a nested element is therefore compared on its own cargo only, and will be placed in the same cargotype as an otherwise identical element that lacks the nested element. Nested elements are compared separately, as elements in their own right. The IDs of the nested elements in each element's cargo and the number of masked bases are reported in the ```.elements.tsv``` file, so that elements of the same cargotype that differ by a nested insertion can still be told apart.
-
-**Repeats and transposable elements.** Smaller repeats and transposable elements inflate the similarity between the cargo of two elements that otherwise have nothing in common, and an element that has picked up extra repeat copies looks less similar to its twin than it is. Supply ```--repeats```, a 2 column tsv of genome code and path to a repeat GFF (the same file ```starfish dereplicate``` takes), and every annotated repeat of at least ```--minrepeat``` bp that overlaps a cargo is masked with Ns exactly as a nested element is, and is likewise excluded from both cargo length and coverage. Every feature line of the GFF is used regardless of its type, and only contigs that carry an element are read. The ```.elements.tsv``` file reports ```maskedLength``` alongside ```nestedMaskedLength``` and ```repeatMaskedLength```, so the two causes can be told apart; ```maskedLength``` counts every N in the cargo, so it also includes assembly gaps and can exceed the other two added together.
-
-Masking is per element, so the repeat annotation should be as complete for one genome as for another. If a repeat is annotated in one element and missed in its partner, the masked copy cannot align, and the partner loses that stretch from its coverage even though its own sequence is intact. Symmetric annotation costs nothing: when both copies are masked, both numerator and denominator shrink together and the pair's coverage is unchanged.
-
-Masking too hard is its own hazard: coverage measured on the small unmasked remainder of a cargo that is mostly repeat is unreliable, and can place two elements in the same cargotype on the strength of a few shared genes. An element whose unmasked cargo falls below ```--minunmasked``` (default 0.5) of its cargo length is therefore not compared, and is reported as 'failed' with reason 'cargo_mostly_masked'. Use ```--minunmasked 0``` to compare them anyway. ```starfish subfamily``` deliberately has no equivalent option: its regions are the termini, which are themselves repeat-like and are frequently annotated as repeats, so masking them would remove the very signal that subfamilies are defined on.
-
-All cargo sequences of a group are aligned against each other with ```nucmer``` (by default ```--maxmatch --minmatch 15 --mincluster 40 --breaklen 500```, so that identical or repeated cargo is not missed and diverged stretches are still seeded), keeping local alignments of at least ```--pid``` identity and ```--hsp``` bp. Coverage is the fraction of each cargo's unmasked bases covered by the union of those alignments, so a stretch of cargo that matches more than one place in the other element counts once, and only once. Identity is taken per base: each covered base takes the identity of the best alignment covering it, and the mean is weighted across the covered bases of both elements. Alignments on both strands are considered, so an inverted stretch of cargo still counts. Pairwise measurements are written to a ```.pairs.tsv``` file, for every pair of elements in the same group, including pairs with no alignment, for ```starfish group``` to cluster. ```starfish group``` links a pair only if the longer of the two cargos is covered, so that a short cargo contained within a long one does not link to it. Every element is also compared with itself, so an element with no similarity to any other element is still grouped, as a cargotype of its own.
-
 ## ```group```
 ```
 usage: starfish group [args]
 
-group elements into subfamilies or cargotypes.
+regroup elements into subfamilies or cargotypes.
 
 Required:
 -s, --sim         FILE   pairwise tsv with a groupID column.
@@ -699,9 +752,9 @@ Required:
 Required, with defaults:
 -m, --method      STR    clustering method, either 'average' or 'mcl'.
                          (default: average)
--p, --pid         INT    min percent identity for a pair to be linked.
+-p, --linkpid     INT    min percent identity for a pair to be linked.
                          (default: 80)
--c, --cov         FLT    min coverage of the longer sequence of a pair for
+-c, --linkcov     FLT    min coverage of the longer sequence of a pair for
                          the pair to be linked [0-1].
                          (default: 0.8)
 -S, --support     FLT    min fraction of linked pairs between two groups for
@@ -724,15 +777,24 @@ Required, with defaults, if --sim is output by starfish cargotype:
 
 Optional:
 --nohap                  do not collapse haplotypes before grouping.
+-e, --elements    FILE   .elements.tsv file.
+                         (output by starfish subfamily or cargotype; adds
+                         elements that could not be compared to the .tsv file)
 -f, --feat        FILE   .feat file.
                          (output by starfish summarize; adds element length
                          and boundary type to the nodes file)
 -h, --help               print more details and exit.
 ```
 
-This command groups elements into subfamilies or cargotypes, using the ```.pairs.tsv``` file written by ```starfish subfamily``` or ```starfish cargotype```. A pair of elements is linked if its identity is at least ```--pid``` and at least ```--cov``` of the longer of its two sequences is covered; the defaults are the 80:80 criterion for both subfamilies and cargotypes. Every pair of elements within a groupID must be present in the ```.pairs.tsv``` file, including pairs with no alignment, so that a missing pair is never mistaken for a pair that failed; the run stops with an error if any pair is missing.
+```starfish subfamily``` and ```starfish cargotype``` run this command automatically. Run it yourself to group elements again with other thresholds, without repeating any alignments, e.g.:
 
-Elements are only ever grouped with elements of the same groupID, so subfamilies are formed within families, and cargotypes within subfamilies. Group numbering restarts within each groupID, so group names are only unique together with their groupID: use ```aux/mergeGroupfiles.pl``` to combine them into a single ID, e.g., ```CephalusFamily-sf0001-ct0001```.
+```
+starfish group -s elementFinder/macpha6.cargotype.pairs.tsv -e elementFinder/macpha6.cargotype.elements.tsv -i ct -S 0.75 -o elementFinder/
+```
+
+Elements are grouped into subfamilies or cargotypes using the ```.pairs.tsv``` file written by either command. A pair of elements is linked if its identity is at least ```--linkpid``` and at least ```--linkcov``` of the longer of its two sequences is covered; the defaults are the 80:80 criterion for both subfamilies and cargotypes. Every pair of elements within a groupID must be present in the ```.pairs.tsv``` file, including pairs with no alignment, so that a missing pair is never mistaken for a pair that failed; the run stops with an error if any pair is missing.
+
+Elements are only ever grouped with elements of the same groupID, so subfamilies are formed within families, and cargotypes within subfamilies. Group numbering restarts within each groupID, so the .tsv file combines the groupID and the group name into a single unique ID, e.g., ```CephalusFamily-sf0001-ct0001```. If ```--elements``` is provided, elements that could not be compared are listed in the same file, under the groupID they were given for cargotypes, or as ```unassigned``` for subfamilies.
 
 Groups are numbered from largest to smallest within each groupID, counting elements rather than haplotypes. Groups of the same size are ordered by their first element ID, so names are reproducible across runs on the same input. Numbering describes one run over one set of elements: adding or removing elements can change group sizes, and so can change which group gets which number.
 
@@ -740,7 +802,7 @@ By default, groups are formed by average linkage: each element starts in a group
 
 Haplotypes are near identical copies of the same element. When grouping cargotypes, elements that share at least ```--happid``` identity across at least ```--hapcov``` of both sequences are first collapsed into a single haplotype, represented by its longest element, so that lineages sampled many times over do not outweigh lineages sampled once. All members of a haplotype are placed in the same cargotype, and haplotypes are listed in the ```.haplotypes.txt``` file. Use ```--nohap``` to turn this off. Haplotypes are not collapsed when grouping subfamilies.
 
-Each run writes quality control files that make edge cases visible. The ```.group_qc.tsv``` file reports, for each group, the fraction of its pairs that are linked, the min and median identity and coverage of its pairs, the number of non-transitive triplets (A linked to B and B linked to C, but A not linked to C), and the number of bridge elements, whose removal would split the group's links into pieces. The ```.element_qc.tsv``` file reports, for each element, the fraction of its own group it is linked to, the other group it is most linked to, and flags elements that are 'weak' (linked to less than ```--support``` of its own group), 'ambiguous' (linked to another group almost as well as to its own), 'bridge' elements, and 'singleton's. Output files are named after ```--sim``` (without .pairs.tsv), followed by ```S<support>``` for average linkage or ```I<infl>``` for mcl, e.g., ```macpha6.cargotype.S0.5.mcl```.
+Each run writes quality control files that make edge cases visible. The ```.group_qc.tsv``` file reports, for each group, the fraction of its pairs that are linked, the min and median identity and coverage of its pairs, the number of non-transitive triplets (A linked to B and B linked to C, but A not linked to C), and the number of bridge elements, whose removal would split the group's links into pieces. The ```.element_qc.tsv``` file reports, for each element, the fraction of its own group it is linked to, the other group it is most linked to, and flags elements that are 'weak' (linked to less than ```--support``` of its own group), 'ambiguous' (linked to another group almost as well as to its own), 'bridge' elements, and 'singleton's. Output files are named after ```--sim``` (without .pairs.tsv), followed by ```S<support>``` for average linkage or ```I<infl>``` for mcl, e.g., ```macpha6.cargotype.S0.5.tsv```.
 
 ## ```extend```
 ```
@@ -780,7 +842,7 @@ Optional:
 -h, --help               print more details and exit
 ```
 
-This command annotates genomic regions that are or most likely have been elements based on similarity to known elements. It uses ```blastn``` to search for elements and element fragments that could not be recovered using the Element Finder module. The universal principal of 'garbage in, garbage out' could not be more true for this command: please ensure that all elements in the provided ```--query``` file are high confidence elements or else you will propagate low quality element predictions throughout your dataset. 
+This command annotates genomic regions that are or most likely have been elements based on similarity to known elements. It uses ```blastn``` to search for elements and element fragments that could not be recovered using the Element Finder and Classifier module. The universal principal of 'garbage in, garbage out' could not be more true for this command: please ensure that all elements in the provided ```--query``` file are high confidence elements or else you will propagate low quality element predictions throughout your dataset. 
 
 First, the flanking regions of all unaffiliated captain genes in ```--target``` will be progressively aligned to the flanking regions of known captains with either an 'insert' or 'flank' boundary in ```--query```. Alignments begin ```--upstream``` bp from the 5' end of the captain-coding genes, and only captains part of the same homologous group in the ```--group``` file will be compared to each other. The script will progressively align HSPs starting from the target captain's 5' upstream and moving in the 3' downstream direction until a gap greater than ```--gap``` is encountered between adjacent HSPs. Captains nested within known elements are not aligned, even if present in ```--target```: this often leads to false positive boundary estimates
 
@@ -909,7 +971,8 @@ One of the following, for grouping genes together by annotations:
 -a, --ann           FILE   2 column tsv: geneID, annotation.
 
 One or more of the following, for defining sets of elements to compare:
--g, --group         FILE   MCL-formatted group file with element IDs.
+-g, --group         FILE   2 column tsv: elementID, groupID.
+                           (e.g., the .tsv file output by starfish cargotype)
 -d, --dereplicated  FILE   dereplicated.txt file with all elements per region.
                            (output by starfish dereplicate)
 -l, --list          STR    1 column list of elementIDs.

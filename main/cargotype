@@ -9,21 +9,23 @@ use Sort::Naturally;
 use FileHandle;
 $|=1;
 # Fishtank lib
-use Fishtank::Utils qw(dim_0_hash dim_1_hash Fasta_hash_many_files Glofish_bed_hash Parse_known_elements Reverse_complement Commandline_check Open_FH);
+use Fishtank::Utils qw(dim_0_hash dim_1_hash Fasta_hash_many_files Glofish_bed_hash Parse_known_elements Reverse_complement Commandline_check Open_FH Group_opts_check Run_group);
 
 sub usage {
 	my $message = shift;
 	my $usage = qq/
 usage: starfish cargotype [args]
 
-calculate pairwise similarity between the cargo of full length elements.
+group full length elements into cargotypes by similarity between their cargo.
 
 Required:
 -b, --bed           FILE   BED file with feature coordinates of mobile elements.
                            (output by starfish summarize)
 -a, --assembly      FILE   2 column tsv: genomeID, path to assembly FASTA.
 -g, --group         FILE   2 column tsv: elementID or captainID, groupID.
-                           only elements in the same group are compared.
+                           (e.g., the .tsv file output by starfish subfamily)
+                           only elements in the same group are compared, and
+                           'unassigned' elements are ignored.
                            use subfamilyIDs to compare elements within
                            subfamilies (recommended), or familyIDs to compare
                            elements within families.
@@ -33,9 +35,9 @@ Required:
 Required, with defaults:
 --minlength         INT    min length in bp of an element to compare.
                            (default: 6000)
---pid               INT    min perc identity of a local alignment for it to
-                           count towards identity and coverage.
-                           (default: 80)
+--minid             FLT    min identity of a local alignment for it to count
+                           towards identity and coverage.
+                           (default: 0.8)
 --hsp               INT    min length in bp of a local alignment for it to
                            count towards identity and coverage.
                            (default: 100)
@@ -50,7 +52,34 @@ Required, with defaults:
 -T, --threads       INT    number of threads.
                            (default: 1)
 
+Required, with defaults, for grouping elements:
+-i, --idtag         STR    string used as a prefix to name cargotypes.
+                           (default: ct)
+-m, --method        STR    clustering method, either 'average' or 'mcl'.
+                           (default: average)
+--linkpid           INT    min percent identity for a pair to be linked. has
+                           no effect if below --minid.
+                           (default: 80)
+--linkcov           FLT    min coverage of the longer sequence of a pair for
+                           the pair to be linked [0-1].
+                           (default: 0.8)
+-S, --support       FLT    min fraction of linked pairs between two groups for
+                           them to be merged, if --method average (0-1].
+                           (default: 0.5)
+-I, --infl          FLT    inflation parameter, if --method mcl.
+                           (default: 1.5)
+--happid            INT    min percent identity for two elements to be
+                           haplotypes of each other.
+                           (default: 98)
+--hapcov            FLT    min coverage of both sequences for two elements to
+                           be haplotypes of each other [0-1].
+                           (default: 0.98)
+
 Optional:
+--nohap                    do not collapse haplotypes before grouping.
+--feat              FILE   .feat file.
+                           (output by starfish summarize; adds element length
+                           and boundary type to the nodes file)
 -r, --repeats       FILE   2 column tsv: genome code, path to repeat GFF.
                            (repeats will be masked before aligning cargo)
 -t, --tempdir       DIR    directory for writing temporary files.
@@ -101,7 +130,7 @@ annotated as repeats, so masking them would remove the signal that subfamilies
 are defined on.
 
 all cargo sequences in a group are aligned against each other with nucmer,
-keeping local alignments of at least --pid identity and --hsp bp. coverage is
+keeping local alignments of at least --minid identity and --hsp bp. coverage is
 the fraction of each cargo's unmasked bases covered by the union of those
 alignments, so a stretch of cargo that matches more than one place in the other
 element counts once, and only once. identity is taken per base: each covered
@@ -126,10 +155,19 @@ output files:
                                  can exceed nestedMaskedLength plus
                                  repeatMaskedLength.
 
-cargotypes are groups of elements within a subfamily that share >= 80%
-nucleotide identity across local alignments totalling >= 80% coverage of
-the longer of their two cargos, e.g.:
-starfish group -s <prefix>.cargotype.pairs.tsv -i ct -o <outdir>
+<prefix>.cargotype.<tag>.tsv     2 column tsv: elementID, groupID, e.g.
+                                 CephalusFamily-sf0001-ct0001. elements that
+                                 could not be compared keep the ID they have
+                                 in --group.
+all other <prefix>.cargotype.<tag> files are described in starfish group -h.
+<tag> is S<support> for --method average, or I<infl> for --method mcl.
+
+grouping: cargotypes are groups of elements within a subfamily that share >= 80%
+nucleotide identity across local alignments totalling >= 80% coverage of the
+longer of their two cargos. elements are grouped with starfish group, which can
+also be used to group them again with other thresholds without repeating the
+alignments, e.g.:
+starfish group -s <prefix>.cargotype.pairs.tsv -e <prefix>.cargotype.elements.tsv -i ct -S 0.75 -o <outdir>
 
 /;
 	eval { usage() };
@@ -147,27 +185,44 @@ main: {
 		'prefix|x=s',
 		'outdir|o=s',
 		'minlength=i',
-		'pid=i',
+		'minid=f',
 		'hsp=i',
 		'repeats|r=s',
 		'minrepeat=i',
 		'minunmasked=f',
 		'nucmeropts=s',
 		'threads|T=i',
+		'idtag|i=s',
+		'method|m=s',
+		'linkpid=i',
+		'linkcov=f',
+		'support|S=f',
+		'infl|I=f',
+		'happid=i',
+		'hapcov=f',
+		'nohap',
+		'feat=s',
 		'tempdir|t=s',
 		'h|help');
 	Opts_check(\%opts);
 
 	# check dependencies
 	my @commandlines = ("nucmer", "show-coords");
+	push @commandlines, "mcl" if ($opts{'method'} eq 'mcl');
 	Commandline_check(\@commandlines);
 
 	print "\nKey parameters:
 --minlength   $opts{'minlength'}
---pid         $opts{'pid'}
+--minid       $opts{'minid'}
 --hsp         $opts{'hsp'}
 --minunmasked $opts{'minunmasked'}
-nucmer        $opts{'nucmeropts'}\n";
+nucmer        $opts{'nucmeropts'}
+--method      $opts{'method'}
+--linkpid     $opts{'linkpid'}
+--linkcov     $opts{'linkcov'}\n";
+	print "--support     $opts{'support'}\n" if ($opts{'method'} eq 'average');
+	print "--infl        $opts{'infl'}\n" if ($opts{'method'} eq 'mcl');
+	print "--happid      $opts{'happid'}\n--hapcov      $opts{'hapcov'}\n" if (not defined $opts{'nohap'});
 	print "--repeats     $opts{'repeats'} (--minrepeat $opts{'minrepeat'})\n" if (defined $opts{'repeats'});
 
 	#######################################
@@ -262,7 +317,7 @@ nucmer        $opts{'nucmeropts'}\n";
 		print "[$datestring] aligning all pairs of elements within each of ".scalar(keys %group2element)." groups with nucmer..\n";
 
 		# structured: {idA}{idB} = [ident, covA, covB, alnlen]
-		my ($pairwise) = Align_all_pairs_by_group(\%group2element, $opts{'tempdir'}, $opts{'prefix'}, $opts{'nucmeropts'}, $opts{'pid'}, $opts{'hsp'}, $opts{'threads'});
+		my ($pairwise) = Align_all_pairs_by_group(\%group2element, $opts{'tempdir'}, $opts{'prefix'}, $opts{'nucmeropts'}, $opts{'minid'} * 100, $opts{'hsp'}, $opts{'threads'});
 
 	#######################
 	#### PRINT RESULTS ####
@@ -278,6 +333,11 @@ nucmer        $opts{'nucmeropts'}\n";
 		$datestring = localtime();
 		print "[$datestring] printed $pairCount pairwise comparisons to $outbase.pairs.tsv\n";
 		print "[$datestring] printed per-element details to $outbase.elements.tsv\n";
+
+		# grouping is always done by starfish group, so that elements can be regrouped later without repeating any alignments
+		$datestring = localtime();
+		print "[$datestring] grouping elements into cargotypes with starfish group..\n";
+		Run_group(\%opts, "$outbase.pairs.tsv", "$outbase.elements.tsv");
 
 		$datestring = localtime();
 		print "[$datestring] done\n";
@@ -650,10 +710,10 @@ sub Opts_check {
 	} elsif ($opts->{'minlength'} < 1) {
 		usage("\nError: --minlength must be a positive integer\n");
 	}
-	if (not defined $opts->{'pid'}) {
-		$opts->{'pid'} = 80;
-	} elsif (($opts->{'pid'} < 0) || ($opts->{'pid'} > 100)) {
-		usage("\nError: --pid must be between 0 and 100\n");
+	if (not defined $opts->{'minid'}) {
+		$opts->{'minid'} = 0.8;
+	} elsif (($opts->{'minid'} < 0) || ($opts->{'minid'} > 1)) {
+		usage("\nError: --minid must be between 0 and 1\n");
 	}
 	if (not defined $opts->{'hsp'}) {
 		$opts->{'hsp'} = 100;
@@ -672,6 +732,10 @@ sub Opts_check {
 		usage("\nError: --minunmasked must be between 0 and 1\n");
 	}
 	$opts->{'nucmeropts'} = '--maxmatch --minmatch 15 --mincluster 40 --breaklen 500' if (not defined $opts->{'nucmeropts'});
+	$opts->{'idtag'} = 'ct' if (not defined $opts->{'idtag'});
+	my ($error) = Group_opts_check($opts);
+	usage($error) if (defined $error);
+	$opts->{'cargo'} = 1; # haplotypes are only collapsed for cargo
 	$opts->{'threads'} = 1 if (not defined $opts->{'threads'});
 	if (not defined $opts->{'tempdir'}) {
 		$opts->{'tempdir'} = $opts->{'outdir'};

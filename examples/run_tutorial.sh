@@ -179,9 +179,9 @@ gene_finder(){
     grep -P '\ttyr\t' geneFinder/macpha6.bed > geneFinder/macpha6.tyr.bed
 }
 
-## Element finder module
+## Element finder and classifier module
 element_finder(){
-    section "Element finder module"
+    section "Element finder and classifier module"
     mkdir elementFinder
 
     # search for elements using the predicted tyrs as starting points
@@ -220,37 +220,19 @@ element_finder(){
     grep -P '\tcap\t' elementFinder/macpha6.elements.bed | cut -f4,7 > elementFinder/macpha6.cap2ship.txt
     "$STARFISHDIR/aux/searchReplace.pl" --strict -i elementFinder/macpha6_tyr.family.txt -r elementFinder/macpha6.cap2ship.txt > elementFinder/macpha6_elements.family.txt
 
-    # measure pairwise identity and coverage across the 5' terminal region of each element.
+    # group elements into subfamilies within each family: >= 80% identity across >= 80% of the longer 5' terminal
+    # region, by average linkage. elements with no similarity to any other element each become a subfamily of their own.
     # --region downstream compares the first 1kb downstream of the 5' terminus; --region captain
     # (the only option for captains with no element boundaries) and --region spacer are alternatives
     sf subfamily subfamily -T "$THREADS" -b elementFinder/macpha6.elements.bed -a ome2assembly.txt -f elementFinder/macpha6_elements.family.txt -r downstream -x macpha6 -o elementFinder/
 
-    # group elements into subfamilies within each family: >= 80% identity across >= 80% of the longer sequence,
-    # by average linkage. elements with no similarity to any other element each become a subfamily of their own
-    sf group_subfamily group -s elementFinder/macpha6.subfamily.downstream.pairs.tsv -i sf -o elementFinder/
-
-    # subfamily numbering restarts within each family, so merge family and subfamily into a single ID,
-    # e.g. CephalusFamily-sf0001, and list it for each grouped element (its familyID and subfamily are
-    # columns 2 and 3 of the .element_qc.tsv file), to restrict cargotype comparisons to elements of the
-    # same subfamily
-    awk -F'\t' '{ members[$2] = members[$2] "\t" $1 } END { for (f in members) print f members[f] }' elementFinder/macpha6_elements.family.txt > elementFinder/macpha6.element.family.mcl
-    "$STARFISHDIR/aux/mergeGroupfiles.pl" -t elementFinder/macpha6.element.family.mcl -q elementFinder/macpha6.subfamily.downstream.S0.5.mcl > elementFinder/macpha6.element.famSubfam.mcl
-    grep -v '^#' elementFinder/macpha6.subfamily.downstream.S0.5.element_qc.tsv | awk -F'\t' '{ print $1"\t"$2"-"$3 }' > elementFinder/macpha6_elements.subfamily.txt
-
-    # measure pairwise identity and coverage across the cargo of elements within each subfamily.
-    # nested elements are masked in the cargo of the element that contains them
-    sf cargotype cargotype -T "$THREADS" -b elementFinder/macpha6.elements.bed -a ome2assembly.txt -g elementFinder/macpha6_elements.subfamily.txt -x macpha6 -o elementFinder/
-
     # group elements into cargotypes within each subfamily: >= 80% identity across local alignments covering
-    # >= 80% of the longer cargo, by average linkage. near identical copies (haplotypes) are collapsed first
-    sf group_cargotype group -s elementFinder/macpha6.cargotype.pairs.tsv -i ct -o elementFinder/
-
-    # cargotype numbering restarts within each subfamily, so merge into a single ID, e.g. CephalusFamily-sf0001-ct0001
-    "$STARFISHDIR/aux/mergeGroupfiles.pl" -t elementFinder/macpha6.element.famSubfam.mcl -q elementFinder/macpha6.cargotype.S0.5.mcl > elementFinder/macpha6.element.famSubfamCargotype.mcl
-    awk '{ for (i = 2; i <= NF; i++) print $i"\t"$1 }' elementFinder/macpha6.element.famSubfamCargotype.mcl > elementFinder/macpha6.element.famSubfamCargotype.txt
+    # >= 80% of the longer cargo, by average linkage. nested elements are masked in the cargo of the element
+    # that contains them, and near identical copies (haplotypes) are collapsed first
+    sf cargotype cargotype -T "$THREADS" -b elementFinder/macpha6.elements.bed -a ome2assembly.txt -g elementFinder/macpha6.subfamily.downstream.S0.5.tsv -x macpha6 -o elementFinder/
 
     # add family and family-subfamily-cargotype to the element metadata
-    join -t$'\t' -1 1 -2 2 <(sort -t$'\t' -k1,1 elementFinder/macpha6.element.famSubfamCargotype.txt | grep -P '_e|_s') <(sort -t$'\t' -k2,2 elementFinder/macpha6.elements.feat) | awk -F'\t' '{print}' > elementFinder/macpha6.elements.temp.feat
+    join -t$'\t' -1 1 -2 2 <(sort -t$'\t' -k1,1 elementFinder/macpha6.cargotype.S0.5.tsv | grep -P '_e|_s') <(sort -t$'\t' -k2,2 elementFinder/macpha6.elements.feat) | awk -F'\t' '{print}' > elementFinder/macpha6.elements.temp.feat
     echo -e "#elementID\tfamilyID\tfamSubfamCargotypeID\tcontigID\tcaptainID\telementBegin\telementEnd\telementLength\tstrand\tboundaryType\temptySiteID\temptyContig\temptyBegin\temptyEnd\temptySeq\tupDR\tdownDR\tDRedit\tupTIR\tdownTIR\tTIRedit\tnestedInside\tcontainNested" > elementFinder/macpha6.elements.ann.feat
     join -t$'\t' -1 1 -2 1 <(sort -t$'\t' -k1,1 elementFinder/macpha6_elements.family.txt | grep -P '_e|_s' | cut -f1,2) <(sort -t$'\t' -k1,1 elementFinder/macpha6.elements.temp.feat) | awk -F'\t' '{print}' >> elementFinder/macpha6.elements.ann.feat
 
@@ -273,7 +255,7 @@ region_finder(){
     "$STARFISHDIR/aux/filterOG.pl" -O ann/macph6.gene2og.mcl -a 1 -c 5 -o ann/
 
     # dereplicate to identify independently segregating element insertions
-    sf dereplicate dereplicate -e elementFinder/macpha6.element.famSubfamCargotype.mcl -t regionFinder/unaffiliated_tyrs.bed -F elementFinder/macpha6.elements.feat -S elementFinder/macpha6.elements.named.stats -O ann/macph6.gene2og.a1.c5.txt -g ome2gff.txt -x macpha6 -o regionFinder/ --flanking 3 --mismatching 1
+    sf dereplicate dereplicate -e elementFinder/macpha6.cargotype.S0.5.tsv -t regionFinder/unaffiliated_tyrs.bed -F elementFinder/macpha6.elements.feat -S elementFinder/macpha6.elements.named.stats -O ann/macph6.gene2og.a1.c5.txt -g ome2gff.txt -x macpha6 -o regionFinder/ --flanking 3 --mismatching 1
 
     # count the number of regions each family-subfamily-cargotype is found in
     grep -v '#' regionFinder/macpha6.fog3.d600000.m1.dereplicated.txt | cut -f2 | sort | uniq -c | perl -pe 's/ +//' | sort -k1,1nr > regionFinder/macpha6.famSubfamCargotype.region_counts.txt
@@ -518,9 +500,9 @@ check_output(){
         elementFinder/macpha6.elements.named.stats \
         elementFinder/macpha6.elements.ann.feat \
         elementFinder/macpha6.cargotype.pairs.tsv \
-        elementFinder/macpha6.cargotype.S0.5.mcl \
+        elementFinder/macpha6.subfamily.downstream.S0.5.tsv \
+        elementFinder/macpha6.cargotype.S0.5.tsv \
         elementFinder/macpha6.cargotype.S0.5.element_qc.tsv \
-        elementFinder/macpha6.element.famSubfamCargotype.mcl \
         regionFinder/macpha6.fog3.d600000.m1.dereplicated.txt \
         regionFinder/macpha6.fog3.d600000.m1.regions.txt \
         regionFinder/macpha6.fog3.d600000.m1.region_genotype_jaccard.sim

@@ -9,7 +9,7 @@ use Storable;
 use FileHandle;
 $|=1;
 # Fishtank lib
-use Fishtank::Utils qw(dim_0_hash dim_1_hash Open_FH);
+use Fishtank::Utils qw(dim_0_hash dim_1_hash Open_FH Element_group_hash);
 
 # not currently implemented, but kept here for posterity: current practice is to just calculate Jaccard similarity
 # constants recommended by Lin et al. (2006) for weighting jaccard and duplication distances
@@ -38,7 +38,8 @@ One of the following, for grouping genes together by annotations:
 -a, --ann           FILE   2 column tsv: geneID, annotation.
 
 One or more of the following, for defining sets of elements to compare:
--g, --group         FILE   MCL-formatted group file with element IDs.
+-g, --group         FILE   2 column tsv: elementID, groupID.
+                           (e.g., the .tsv file output by starfish cargotype)
 -d, --dereplicated  FILE   dereplicated.txt file with all elements per region.
                            (output by starfish dereplicate)
 -l, --list          STR    1 column list of elementIDs.
@@ -99,7 +100,10 @@ main: {
 		# structured: {groupID} = elementCount;
 		my ($groupCargo, $groupElementCount, $element2group);
 		if (defined $opts{'group'}) {
-			($element2group, $groupElementCount) = Parse_group_file_by_member($opts{'group'}, $opts{'idtag'});
+			($element2group, $groupElementCount) = Parse_element_group_file($opts{'group'}, $opts{'idtag'});
+			if (not grep { exists $allCargo->{'all'}->{$_} } keys %{$element2group}) {
+				usage("\nError: none of the elements in --group have annotated genes in --bed. --group must be a 2 column tsv: elementID, groupID\n");
+			}
 			($groupCargo) = Parse_cargo_by_set($element2group, $allCargo);
 			($groupCargo) = Filter_cargo_by_freq($groupCargo, $groupElementCount);
 		}
@@ -497,30 +501,16 @@ sub Parse_dereplicated_file_by_member {
 	return(\%element2region, \%elementRegionCount);	
 }
 
-sub Parse_group_file_by_member {
-	my ($clusteringOutfile, $IDTAG) = @_;
-	my $datestring = localtime();					
+sub Parse_element_group_file {
+	my ($groupFile, $IDTAG) = @_;
+	my ($allElement2group) = Element_group_hash($groupFile);
 	my (%element2group, %elementGroupCount);
-	open (my $IN, '<', $clusteringOutfile) or usage("\n\n[$datestring] error: cannot read $clusteringOutfile, exiting\n");
-	while (my $line = <$IN>) {
-		chomp $line;
-		my (@elements) = split/\s+/, $line;
-		my $group = shift @elements;
-		$group =~ s/:$//;
-		
-		foreach my $element (@elements) {
-			if (defined $IDTAG) {
-				if ($element =~ m/$IDTAG/) {
-					$elementGroupCount{$group}++;
-					$element2group{$element} = $group;
-				}
-			} else {
-				$elementGroupCount{$group}++;
-				$element2group{$element} = $group;
-			}
-		}
+	foreach my $element (keys %{$allElement2group}) {
+		next if (defined $IDTAG && $element !~ m/$IDTAG/);
+		$element2group{$element} = $allElement2group->{$element};
+		$elementGroupCount{$allElement2group->{$element}}++;
 	}
-	return(\%element2group, \%elementGroupCount);	
+	return(\%element2group, \%elementGroupCount);
 }
 
 sub Opts_check {
