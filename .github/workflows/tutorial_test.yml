@@ -44,6 +44,13 @@ jobs:
         micromamba create -y -n viz -c conda-forge --override-channels r-gggenomes
         echo "$MAMBA_ROOT_PREFIX/envs/viz/bin" >> "$GITHUB_PATH"
 
+    # foldseek (used by structurefilter) needs a newer zlib than starfish's other
+    # dependencies allow, so it also gets its own environment (see docs/installation.md)
+    - name: Install foldseek for structurefilter
+      run: |
+        micromamba create -y -n foldseek -c conda-forge -c bioconda --override-channels foldseek=10.941cd33
+        echo "$MAMBA_ROOT_PREFIX/envs/foldseek/bin" >> "$GITHUB_PATH"
+
     - name: Put this commit's starfish first in PATH
       run: echo "$GITHUB_WORKSPACE/bin" >> "$GITHUB_PATH"
 
@@ -87,6 +94,13 @@ jobs:
       run: |
         micromamba create -y -n viz -c conda-forge --override-channels r-gggenomes
         echo "$MAMBA_ROOT_PREFIX/envs/viz/bin" >> "$GITHUB_PATH"
+
+    # foldseek (used by structurefilter) needs a newer zlib than starfish's other
+    # dependencies allow, so it also gets its own environment (see docs/installation.md)
+    - name: Install foldseek for structurefilter
+      run: |
+        micromamba create -y -n foldseek -c conda-forge -c bioconda --override-channels foldseek=10.941cd33
+        echo "$MAMBA_ROOT_PREFIX/envs/foldseek/bin" >> "$GITHUB_PATH"
 
     - name: Run the tutorial and check the output
       run: |

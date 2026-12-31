@@ -584,6 +584,12 @@ Nothing about this command is specific to captains or to *Starships*: any refere
 
 A database built from predicted 3Di sequences holds no coordinates, so TM-score, LDDT and foldseek's ```--alignment-type 1``` are not available, and the scores reported are the bitscore and e-value of the 3Di alignment. ```--alntype 2``` scores the amino acid alphabet alongside the structural one, which is useful when the reference is a close homolog of the queries, but on a distant reference that part of the score is the first to disappear.
 
+```foldseek``` is not installed with starfish, because its dependencies conflict with those of other tools starfish uses. Install it in a conda environment of its own and add that environment to the end of your PATH:
+```
+conda create -n foldseek -c conda-forge -c bioconda foldseek=10.941cd33
+export PATH=$PATH:$(conda info --base)/envs/foldseek/bin
+```
+
 The ProstT5 model weights are 2.25 GB and are not shipped with starfish. They are downloaded once, with foldseek itself, and the directory holding them is passed to ```--database```:
 ```
 foldseek databases ProstT5 /path/to/prostt5 /path/to/tmp
