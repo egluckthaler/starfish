@@ -6,7 +6,8 @@
 # the expected output. Exits non-zero if any step fails or any check fails.
 # It also runs the sanity checks of starfish structurefilter, which is not part
 # of the tutorial: a real screen needs a 2.25 GB model download and hours of CPU,
-# but its input checks run in a second and are worth catching here.
+# but its input checks run in a second and are worth catching here. They are
+# skipped if foldseek is not installed.
 
 ## subs
 usage(){
@@ -15,8 +16,9 @@ Usage:
   run_tutorial.sh [options]
 
 Run the starfish step-by-step tutorial on the example data and check the output.
-starfish must be in your PATH (e.g. 'conda activate starfish'), and so must
-foldseek, which is installed separately (see docs/installation.md).
+starfish must be in your PATH (e.g. 'conda activate starfish'). The checks of
+starfish structurefilter also need foldseek, which is installed separately (see
+docs/installation.md), and are skipped if foldseek is not in your PATH.
 
   -T, --threads INT   number of threads to use. Default: 2
   -o, --outdir DIR    directory to run the tutorial in. Must not exist yet,
@@ -68,8 +70,12 @@ EXPECT_INSERT_ROUND2="found 0 tyr captains with candidate insertion site boundar
 EXPECT_COVERAGE_ELEMENTS=2                        # elements in each coverage test
 EXPECT_COVERAGE_MIN=0.95                          # minimum fracCov for each element
 EXPECT_FLANK="starfish flank was retired in v1.2.0"
+EXPECT_EXTEND="starfish extend was retired in v2.0.1"
+EXPECT_BLASTOPTS="-task dc-megablast -evalue 0.00001 -max_target_seqs 1000000"   # given to insert round 2; must arrive whole
+EXPECT_UNKNOWN_SWITCH="Unknown option: notaswitch"
 EXPECT_DEREPLICATE="found 5 regions with at least 1 cross-referenced element-insertion site pair"
 EXPECT_ELEMENTS=7
+EXPECT_TICKS=16                                  # 5 kb tick marks on element mp040_s00001 (84,120 bp)
 EXPECT_FAMILIES="AnankeFamily:1 CephalusFamily:6"        # familyID:count, sorted by familyID
 EXPECT_SUBFAMILY_ELEMENTS="compared:7"            # 'status:count' in the subfamily .elements.tsv, sorted by status
 EXPECT_CARGOTYPE_ELEMENTS="compared:7"            # 'status:count' in the cargotype .elements.tsv, sorted by status
@@ -113,7 +119,6 @@ main(){
         check_bin strobealign
         check_bin samtools
         check_bin bedtools
-        check_bin foldseek
         STARFISHDIR=$(dirname -- "$(command -v -- starfish)")/../
         echo "[$(date)] using starfish in $STARFISHDIR"
 
@@ -123,7 +128,13 @@ main(){
         region_finder
         coverage_test
         consolidate_test
-        structurefilter_test
+        switches_test
+        if hash foldseek 2>/dev/null; then
+            structurefilter_test
+        else
+            section "Structure filter sanity checks"
+            echo "[$(date)] skipping: foldseek is not in PATH (see docs/installation.md)"
+        fi
     else
         [[ -d "$OUTDIR" ]] || die "$OUTDIR does not exist, nothing to check"
         cd "$OUTDIR"
@@ -197,7 +208,7 @@ element_finder(){
     # On the example data this round finds no new boundaries, and insert stops with an
     # error status when it finds nothing, so that one outcome is allowed here
     # (the printed line is checked at the end)
-    sf insert_round2 insert -T "$THREADS" -a ome2assembly.txt -d blastdb/macpha6.assemblies -b elementFinder/macpha6.insert.bed -i tyr -x macpha6_round2 -o elementFinder/ --pid 80 --hsp 750 \
+    sf insert_round2 insert -T "$THREADS" -a ome2assembly.txt -d blastdb/macpha6.assemblies -b elementFinder/macpha6.insert.bed -i tyr -x macpha6_round2 -o elementFinder/ --pid 80 --hsp 750 --blastopts "$EXPECT_BLASTOPTS" \
         || grep -qF -- "$EXPECT_INSERT_ROUND2" logs/insert_round2.log \
         || die "insert round 2 failed"
 
@@ -207,6 +218,9 @@ element_finder(){
     # starfish flank was retired in v1.2.0: it must stop with an error status and say so
     # (the printed line is checked at the end)
     starfish flank > logs/flank.log 2>&1 && die "starfish flank should exit with an error status since it was retired" || true
+
+    # as above, for starfish extend, which was retired in v2.0.1
+    starfish extend > logs/extend.log 2>&1 && die "starfish extend should exit with an error status since it was retired" || true
 
     # add colors to features of interest for genome browsers
     awk '{
@@ -271,6 +285,11 @@ region_finder(){
     if [[ $SKIPVIZ -eq 0 ]]; then
         mkdir locusViz
         sf locus-viz locus-viz -T "$THREADS" -m region -a ome2assembly.txt -b elementFinder/macpha6.elements.bed -x macpha6 -o locusViz/ -A nucmer -r regionFinder/macpha6.fog3.d600000.m1.regions.txt -d regionFinder/macpha6.fog3.d600000.m1.dereplicated.txt -j regionFinder/macpha6.fog3.d600000.m1.region_genotype_jaccard.sim -g ome2consolidatedGFF.txt --tags geneFinder/macpha6_tyr.filt_intersect.ids --gc macpha6.assemblies.gcContent_w1000.bed
+
+        # not part of the tutorial: draw a schematic of a single element, with a tick mark every 5 kb
+        mkdir schematicViz
+        echo "mp040_s00001" > schematicViz/list.txt
+        sf schematic locus-viz -m schematic --ticks 5000 -l schematicViz/list.txt -a ome2assembly.txt -b elementFinder/macpha6.elements.bed -x macpha6 -o schematicViz/
     fi
 }
 
@@ -334,6 +353,22 @@ consolidate_test(){
     starfish consolidate -o consolidate/ -P consolidate/new.faa > logs/consolidate_unpaired.log 2>&1 && die "starfish consolidate should exit with an error status when --oldProtein is missing" || true
 }
 
+## command line switches
+# Every switch below is described in the usage of its command, but used to be rejected.
+# Adding -h prints the usage without running anything, which only happens if all
+# switches were read (the printed lines are checked at the end)
+switches_test(){
+    section "Command line switches"
+    starfish insert --scaffolds scaffolds.txt -h > logs/switch_insert.log 2>&1 || true
+    starfish pair-viz --mafftopts '--auto --reorder' -h > logs/switch_pair-viz.log 2>&1 || true
+    starfish locus-viz --ticks 10000 -h > logs/switch_locus-viz.log 2>&1 || true
+    starfish cargo --thresh 0.2,0.9 -h > logs/switch_cargo.log 2>&1 || true
+    starfish augment --bygenome --allcontigs -h > logs/switch_augment.log 2>&1 || true
+
+    # a switch that doesn't exist must stop the command with an error status
+    starfish sketch -m 10000 -q geneFinder/macpha6_tyr.filt_intersect.ids -g ome2consolidatedGFF.txt -i s -x notaswitch -o geneFinder/ --notaswitch > logs/unknown_switch.log 2>&1 && die "starfish sketch should exit with an error status when given a switch that doesn't exist" || true
+}
+
 ## starfish structurefilter
 # Only the sanity checks are run here: a real screen needs the 2.25 GB ProstT5
 # model weights and hours of CPU, so it is run by hand rather than in CI.
@@ -350,7 +385,7 @@ structurefilter_test(){
 
     # amino acid queries, nucleotide queries, a fasta with a duplicated ID, and a
     # file that is not a structure
-    perl -ne 'if (/^>/) { $n++; last if ($n > 3); } print;' "$EXAMPLEDIR/../db/captainRefs/captainRefs_1028.fasta" > structureFilter/queries.faa
+    perl -ne 'if (/^>/) { $n++; last if ($n > 3); } print;' "$STARFISHDIR/db/captainRefs/captainRefs_1028.fasta" > structureFilter/queries.faa
     perl -ne 'if (/^>/) { $n++; last if ($n > 1); } print;' "$EXAMPLEDIR/assembly/mp040.fasta" > structureFilter/nucleotide.faa
     perl -pe 's/^>.+$/>duplicated/;' structureFilter/queries.faa > structureFilter/duplicated.faa
     echo "not a structure" > structureFilter/notastructure.cif
@@ -445,7 +480,14 @@ check_output(){
     check_line consolidate_unpaired "$EXPECT_CONSOLIDATE_UNPAIRED"
     check_line insert "$EXPECT_INSERT"
     check_line insert_round2 "$EXPECT_INSERT_ROUND2"
+    check_line insert_round2 "blastn                 $EXPECT_BLASTOPTS"
     check_line flank "$EXPECT_FLANK"
+    check_line extend "$EXPECT_EXTEND"
+    check_line unknown_switch "$EXPECT_UNKNOWN_SWITCH"
+    local command
+    for command in insert pair-viz locus-viz cargo augment; do
+        check_line "switch_$command" "usage: starfish $command [args]"
+    done
     check_line dereplicate "$EXPECT_DEREPLICATE"
 
     # consolidate must keep every existing gene as it is, and only add new genes that don't overlap with them
@@ -547,6 +589,10 @@ check_output(){
     # figures
     [[ -d pairViz ]] && check_png pairViz
     [[ -d locusViz ]] && check_png locusViz
+    if [[ -d schematicViz ]]; then
+        check_png schematicViz
+        check_value "tick marks in schematicViz" "$EXPECT_TICKS" "$(grep -c 'tick$' schematicViz/macpha6.mp040_s00001.ticks.config || true)"
+    fi
 
     echo
     if [[ $FAILED -gt 0 ]]; then

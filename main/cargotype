@@ -203,7 +203,7 @@ main: {
 		'nohap',
 		'feat=s',
 		'tempdir|t=s',
-		'h|help');
+		'h|help') or usage("\nError: could not read the switches provided, see the message above\n");
 	Opts_check(\%opts);
 
 	# check dependencies

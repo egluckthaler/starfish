@@ -111,10 +111,11 @@ main: {
 		'color4=s',
 		'nucmeropts=s',
 		'deltafilteropts=s',
+		'mafftopts=s',
 		'force',
 		'tags',
 		'noali',
-		'h|help');
+		'h|help') or usage("\nError: could not read the switches provided, see the message above\n");
 	Opts_check(\%opts);
 
 	# check dependencies
@@ -1030,7 +1031,7 @@ sub Opts_check {
 	if (not defined $opts->{'deltafilteropts'}) {
 		$opts->{'deltafilteropts'} = '-m -l 1000 -i 90';
 	}
-	if (not defined $opts->{'maffopts'}) {
+	if (not defined $opts->{'mafftopts'}) {
 		$opts->{'mafftopts'} = "--auto";
 	}
 }

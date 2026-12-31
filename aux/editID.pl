@@ -40,6 +40,7 @@ main: {
 	GetOptions(\%opts, 
 		'outdir|o=s',
 		'input|i=s',
+		'separator|s=s',
 		'namefield|nameField|n=s',
 		'fields|f=s',
 		'h|help');
