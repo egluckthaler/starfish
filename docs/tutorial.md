@@ -213,12 +213,12 @@ grep -P '\tcap\t' elementFinder/macpha6.elements.bed | cut -f4,7 > elementFinder
 $STARFISHDIR/aux/searchReplace.pl --strict -i elementFinder/macpha6_tyr.family.txt -r elementFinder/macpha6.cap2ship.txt > elementFinder/macpha6_elements.family.txt
 ```
 
-now measure how similar the mobilisation component of each element is to that of every other element in the same family. ```--region downstream``` compares the first 1kb downstream of the 5' terminus; ```--region captain``` compares the first 1kb of the captain coding region (the only option available for captains with no element boundaries) and ```--region spacer``` compares all DNA between the 5' terminus and the captain start codon:
+now measure how similar the 5' terminal region of each element is to that of every other element in the same family. ```--region downstream``` compares the first 1kb downstream of the 5' terminus; ```--region captain``` compares the first 1kb of the captain coding region (the only option available for captains with no element boundaries) and ```--region spacer``` compares all DNA between the 5' terminus and the captain start codon:
 ```
 starfish subfamily -T 2 -b elementFinder/macpha6.elements.bed -a ome2assembly.txt -f elementFinder/macpha6_elements.family.txt -r downstream -x macpha6 -o elementFinder/
 ```
 
-every element with a captain is accounted for in ```elementFinder/macpha6.subfamily.downstream.elements.tsv```, including any element whose region could not be retrieved. now group elements into subfamilies within each family, where a pair of elements is linked if at least 80% of the longer of their two mobilisation components is covered by alignments of at least 80% nucleotide identity (```--cov``` and ```--pid```). Elements are grouped by average linkage, so two subfamilies are only merged if at least 50% of the pairs between them are linked (```--support```). ```starfish subfamily``` also compares every element with itself, so an element with no similarity to any other element still receives a subfamily of its own:
+every element with a captain is accounted for in ```elementFinder/macpha6.subfamily.downstream.elements.tsv```, including any element whose region could not be retrieved. now group elements into subfamilies within each family, where a pair of elements is linked if at least 80% of the longer of their two 5' terminal regions is covered by alignments of at least 80% nucleotide identity (```--cov``` and ```--pid```). Elements are grouped by average linkage, so two subfamilies are only merged if at least 50% of the pairs between them are linked (```--support```). ```starfish subfamily``` also compares every element with itself, so an element with no similarity to any other element still receives a subfamily of its own:
 ```
 starfish group -s elementFinder/macpha6.subfamily.downstream.pairs.tsv -i sf -o elementFinder/
 ```
