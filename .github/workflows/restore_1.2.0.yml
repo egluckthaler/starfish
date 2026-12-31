@@ -25,13 +25,19 @@ jobs:
         sed -i 's/-c egluckthaler starfish /-c egluckthaler starfish=1.2.0 /' apptainer/starfish.def
         grep -q 'starfish=1.2.0' apptainer/starfish.def
         sudo apptainer build starfish.sif apptainer/starfish.def
-    # fails if the channel still served the old package; re-run this job if so
+    # the image has no diff command, so copy the files out and compare them here
     - name: Compare the image with the tag
       run: |
+        mkdir -p "$RUNNER_TEMP/image/lib"
         for d in main lib/Fishtank db; do
-          sudo apptainer exec --bind "$PWD:/tag" starfish.sif diff -r /tag/$d /opt/conda/envs/starfish/$d
+          sudo apptainer exec --bind "$RUNNER_TEMP/image:/image" starfish.sif cp -r /opt/conda/envs/starfish/$d /image/$d
+          sudo diff -r $d "$RUNNER_TEMP/image/$d"
+          echo "$d matches the tag"
         done
-    - name: Push the 1.2.0 tag only
+        # for the log only
+        sudo apptainer exec starfish.sif starfish version || true
+    - name: Push to the 1.2.0 and latest tags
       run: |
         echo ${{ secrets.GITHUB_TOKEN }} | apptainer registry login -u ${{ github.actor }} --password-stdin oras://ghcr.io
         apptainer push starfish.sif oras://ghcr.io/${GITHUB_REPOSITORY}:1.2.0
+        apptainer push starfish.sif oras://ghcr.io/${GITHUB_REPOSITORY}:latest
