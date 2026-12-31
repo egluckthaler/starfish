@@ -81,13 +81,19 @@ jobs:
     - name: Checkout repository (for the example data and tutorial script)
       uses: actions/checkout@v4
 
+    # the version that matches the tutorial script; a pre-release is only in the 'beta' label
+    - name: Read version
+      run: |
+        VERSION=$(grep -m1 -E '^\s*version:' meta.yaml | sed -E 's/.*version: *"?([^" ]+)"?.*/\1/')
+        echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
     - name: Install the published starfish package
       uses: mamba-org/setup-micromamba@v2
       with:
         environment-name: starfish
         create-args: >-
-          -c egluckthaler -c conda-forge -c bioconda
-          python=3.8 starfish
+          -c egluckthaler/label/beta -c egluckthaler -c conda-forge -c bioconda
+          python=3.8 starfish=${{ env.VERSION }}
         cache-environment: false
 
     - name: Install R and gggenomes for locus-viz

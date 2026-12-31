@@ -47,6 +47,12 @@ conda create -c egluckthaler -n starfish python=3.8 starfish
 conda activate starfish
 ```
 
+This installs the latest stable version. To install the v2.0 beta described above, use this `conda create` command instead:
+
+```
+conda create -c egluckthaler/label/beta -n starfish python=3.8 starfish
+```
+
 ## Documentation
 
 Head to [docs/](docs/) for more [installation options](docs/installation.md), a [manual](docs/manual.md) with important details and considerations for each command, and a [step-by-step tutorial](docs/tutorial.md). If you run into difficulties, please open an issue on [GitHub](https://github.com/egluckthaler/starfish/issues)

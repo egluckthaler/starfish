@@ -24,6 +24,12 @@ create a new conda environment with starfish:
 conda create -c egluckthaler -n starfish python=3.8 starfish
 ```
 
+this installs the latest stable version. To install the latest beta version instead (currently v2.0, which this documentation describes):
+
+```
+conda create -c egluckthaler/label/beta -n starfish python=3.8 starfish
+```
+
 make sure this environment is activated anytime you want to use starfish:
 
 ```
@@ -41,6 +47,12 @@ conda update -c egluckthaler starfish
 mamba create -n starfish egluckthaler::starfish
 ```
 
+or, for the latest beta version:
+
+```
+mamba create -n starfish egluckthaler/label/beta::starfish
+```
+
 ### Option 3: pull apptainer i.e., singularity image (works on all machines)
 
 using apptainer:
@@ -54,6 +66,8 @@ or using singularity:
 ```
 singularity pull oras://ghcr.io/egluckthaler/starfish:latest
 ```
+
+to pull a specific version, including a beta version, replace `latest` with its number, e.g. `starfish:2.0.0`
 
 ### Option 3: clone repo via git (works on linux machines)
 

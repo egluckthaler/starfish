@@ -1,13 +1,17 @@
 name: starfish conda build and upload
 
-# On a push to main: build the conda package, test it, and upload it to anaconda.org.
-# On a pull request or a manual run: build and test only, no upload.
+# When a release or pre-release is published on GitHub: build the conda package from the
+# release tag, test it, and upload it to anaconda.org. A pre-release goes under the 'beta'
+# label, so it is installed only with -c egluckthaler/label/beta.
+# On a push to main, a pull request or a manual run: build and test only, no upload.
 on:
   push:
     branches:
       - main
   pull_request:
   workflow_dispatch:
+  release:
+    types: [published]
 
 jobs:
   conda-build-and-upload:
@@ -20,6 +24,18 @@ jobs:
     steps:
     - name: Checkout Repository
       uses: actions/checkout@v5
+
+    # catches a release made before the version was changed in meta.yaml
+    - name: Check That Release Tag Matches Version
+      if: github.event_name == 'release'
+      env:
+        TAG: ${{ github.event.release.tag_name }}
+      run: |
+        VERSION=$(grep -m1 -E '^\s*version:' meta.yaml | sed -E 's/.*version: *"?([^" ]+)"?.*/\1/')
+        if [ "$TAG" != "v$VERSION" ]; then
+          echo "Error: release tag $TAG does not match version $VERSION in meta.yaml (expected v$VERSION)."
+          exit 1
+        fi
 
     # GitHub's runners no longer ship Miniconda, so download Miniforge (conda-forge only)
     - name: Setup Miniforge
@@ -40,13 +56,16 @@ jobs:
         # record the exact file conda build wrote, for the upload step
         echo "PACKAGE_FILE=$(conda build . --output)" >> "$GITHUB_ENV"
 
+    # without --force, the upload stops with an error if this version is already on anaconda.org
     - name: Upload starfish Package
-      if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      if: github.event_name == 'release'
+      env:
+        LABEL: ${{ github.event.release.prerelease && 'beta' || 'main' }}
       run: |
         if [ ! -f "$PACKAGE_FILE" ]; then
           echo "Error: built package $PACKAGE_FILE not found."
           exit 1
         fi
         conda install -n base -y -c conda-forge anaconda-client
-        echo "Uploading $PACKAGE_FILE..."
-        anaconda -t ${{ secrets.ANACONDA_API_TOKEN }} upload --force "$PACKAGE_FILE"
+        echo "Uploading $PACKAGE_FILE under the label $LABEL..."
+        anaconda -t ${{ secrets.ANACONDA_API_TOKEN }} upload --label "$LABEL" "$PACKAGE_FILE"
