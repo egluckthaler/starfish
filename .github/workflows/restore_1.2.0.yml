@@ -5,42 +5,8 @@ on:
     branches: [claude/project-thread-0dn7jb]
 
 jobs:
-  conda:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        shell: bash -el {0}
-    steps:
-    - uses: actions/checkout@v5
-      with:
-        ref: v1.2.0
-    - uses: conda-incubator/setup-miniconda@v3
-      with:
-        miniforge-version: latest
-        conda-remove-defaults: "true"
-        activate-environment: ""
-        auto-activate: true
-    - name: Build
-      run: |
-        conda config --add channels bioconda
-        conda config --add channels conda-forge
-        conda install -n base -y conda-build
-        conda build .
-        echo "PACKAGE_FILE=$(conda build . --output)" >> "$GITHUB_ENV"
-    - name: Compare the package with the tag
-      run: |
-        [ "$(basename "$PACKAGE_FILE")" = starfish-1.2.0-py38_0.conda ]
-        cph x "$PACKAGE_FILE" --dest "$RUNNER_TEMP/pkg"
-        for d in main aux lib db bin; do
-          diff -r -x cnef -x __pycache__ $d "$RUNNER_TEMP/pkg/$d"
-        done
-    - name: Upload
-      run: |
-        conda install -n base -y -c conda-forge anaconda-client
-        anaconda -t ${{ secrets.ANACONDA_API_TOKEN }} upload --force "$PACKAGE_FILE"
-
+  # the conda package was already replaced by the first run of this workflow
   container:
-    needs: conda
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -63,7 +29,7 @@ jobs:
     - name: Compare the image with the tag
       run: |
         for d in main lib/Fishtank db; do
-          apptainer exec --bind "$PWD:/tag" starfish.sif diff -r /tag/$d /opt/conda/envs/starfish/$d
+          sudo apptainer exec --bind "$PWD:/tag" starfish.sif diff -r /tag/$d /opt/conda/envs/starfish/$d
         done
     - name: Push the 1.2.0 tag only
       run: |
