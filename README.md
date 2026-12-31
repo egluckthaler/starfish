@@ -35,7 +35,7 @@ The ```starfish``` workflow is organized into three main modules: Gene Finder, E
 * The default minimum element length is now 6 kb instead of 15 kb in `starfish insert`.
 * `starfish dereplicate` is faster and gives identical results on repeated runs.
 * `starfish dereplicate-hood`, `starfish sim --mode element` and, as of v2.0.1, `starfish extend` are retired, and the old captain references moved to `db/legacy/`.
-* See the [release notes](https://github.com/egluckthaler/starfish/releases/tag/v2.0.0) for all breaking changes before you update an existing analysis.
+* See the release notes of [v2.0.0](https://github.com/egluckthaler/starfish/releases/tag/v2.0.0) and [v2.0.1](https://github.com/egluckthaler/starfish/releases/tag/v2.0.1) for all breaking changes before you update an existing analysis.
 
 ## Quick install with conda
 

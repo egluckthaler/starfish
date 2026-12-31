@@ -1,6 +1,6 @@
 package:
   name: starfish
-  version: "2.0.0"  # Change this to your desired version
+  version: "2.0.1"  # Change this to your desired version
 
 source:
   path: .  # build from the checked-out commit, not a fresh clone of main

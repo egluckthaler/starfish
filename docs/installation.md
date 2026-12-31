@@ -67,7 +67,7 @@ or using singularity:
 singularity pull oras://ghcr.io/egluckthaler/starfish:latest
 ```
 
-to pull a specific version, including a beta version, replace `latest` with its number, e.g. `starfish:2.0.0`
+to pull a specific version, including a beta version, replace `latest` with its number, e.g. `starfish:2.0.1`
 
 ### Option 4: clone repo via git (works on linux machines)
 
