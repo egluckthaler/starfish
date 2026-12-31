@@ -44,13 +44,13 @@ conda update -c egluckthaler starfish
 ### Option 2: install via mamba (works on linux machines)
 
 ```
-mamba create -n starfish egluckthaler::starfish
+mamba create -c egluckthaler -n starfish python=3.8 starfish
 ```
 
 or, for the latest beta version:
 
 ```
-mamba create -n starfish egluckthaler/label/beta::starfish
+mamba create -c egluckthaler/label/beta -n starfish python=3.8 starfish
 ```
 
 ### Option 3: pull apptainer i.e., singularity image (works on all machines)
