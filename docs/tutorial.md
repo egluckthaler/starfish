@@ -177,6 +177,8 @@ search for elements using the coordinates of the predicted tyrs as starting poin
 starfish insert -T 2 -a ome2assembly.txt -d blastdb/macpha6.assemblies -b geneFinder/macpha6.tyr.bed -i tyr -x macpha6 -o elementFinder/
 ```
 
+genomes are searched side by side, so ```-T 12``` works on the captains of 12 genomes at the same time. The results don't depend on the number of threads. If the run is interrupted, run the same command again and it will continue from the last completed searches.
+
 you should observe the following printed output:
 ```
 found element boundaries and insertion sites for 7 tyr captains out of 12 input captains

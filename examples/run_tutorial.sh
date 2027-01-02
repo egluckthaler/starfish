@@ -207,6 +207,20 @@ element_finder(){
     # search for elements using the predicted tyrs as starting points
     sf insert insert -T "$THREADS" -a ome2assembly.txt -d blastdb/macpha6.assemblies -b geneFinder/macpha6.tyr.bed -i tyr -x macpha6 -o elementFinder/
 
+    # the same search with a different number of threads (not part of the tutorial), which must give
+    # the same output whether or not genomes are processed at the same time (compared at the end)
+    mkdir elementFinder/threads
+    local otherThreads=1
+    if [[ $THREADS -eq 1 ]]; then otherThreads=4; fi
+    sf insert_threads insert -T "$otherThreads" -a ome2assembly.txt -d blastdb/macpha6.assemblies -b geneFinder/macpha6.tyr.bed -i tyr -x macpha6 -o elementFinder/threads/
+
+    # insert must stop if blastn fails, instead of recording that there were no hits (not part of the tutorial)
+    mkdir elementFinder/noblast
+    printf '#!/bin/bash\nexit 1\n' > elementFinder/noblast/blastn
+    chmod +x elementFinder/noblast/blastn
+    PATH="$PWD/elementFinder/noblast:$PATH" starfish insert -T "$THREADS" -a ome2assembly.txt -d blastdb/macpha6.assemblies -b geneFinder/macpha6.tyr.bed -i tyr -x macpha6 -o elementFinder/noblast/ > logs/insert_noblast.log 2>&1 \
+        && die "insert did not stop when blastn failed"
+
     # second round of insert with different parameters (output is not used downstream).
     # On the example data this round finds no new boundaries, and insert stops with an
     # error status when it finds nothing, so that one outcome is allowed here
@@ -536,6 +550,9 @@ check_output(){
     check_line sketch "$EXPECT_SKETCH"
     check_line consolidate_unpaired "$EXPECT_CONSOLIDATE_UNPAIRED"
     check_line insert "$EXPECT_INSERT"
+    check_value "lines of insert output that depend on --threads" 0 "$(cat <(diff elementFinder/macpha6.insert.bed elementFinder/threads/macpha6.insert.bed) <(diff elementFinder/macpha6.insert.stats elementFinder/threads/macpha6.insert.stats) | wc -l)"
+    check_line insert_noblast "error: could not execute blastn"
+    check_value "searches saved after blastn failed" 0 "$(ls elementFinder/noblast/checkpoints | wc -l)"
     check_line insert_round2 "$EXPECT_INSERT_ROUND2"
     check_line insert_round2 "blastn                 $EXPECT_BLASTOPTS"
     check_line flank "$EXPECT_FLANK"

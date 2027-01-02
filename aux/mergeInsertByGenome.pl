@@ -35,7 +35,13 @@ a BLAST database containing all genomes) into a single <prefix>.insert.bed and
 starfish insert does not print a .insert.bed file for genomes where no new boundaries were
 found. For these genomes, the features from the -b BED file are carried over to the merged
 .insert.bed file unchanged, so that the merged file contains all features from -b. These
-genomes are listed at the end of the run so that failed jobs can be identified.\n\n/;
+genomes are listed at the end of the run so that failed jobs can be identified.
+
+WARNING: a starfish insert run that is only given the captains of a single genome can't
+ignore the regions upstream of captains in other genomes, and may report them as false
+secondary insertion sites. If possible, use a single starfish insert command with the
+complete BED file instead, and set --threads to the number of genomes to process at the
+same time.\n\n/;
 	} else {
 		$message = "\n$message\nuse -h for more details\n" ;
 	}
