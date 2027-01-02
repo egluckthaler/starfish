@@ -45,7 +45,7 @@ my %LAUNCHDEFAULTS = (
 	'filterOG' => {'absent' => 'n-2', 'copies' => '8'},
 	'pair-viz' => {'run' => 'yes'},
 	'genome-viz' => {'run' => 'no'},
-	'locus-viz' => {'run' => 'no', 'aligner' => 'nucmer'},
+	'locus-viz' => {'run' => 'yes', 'aligner' => 'nucmer'},
 	'annotate' => {'metaeukopts' => '-v 3 -s 7.5 -e 0.0001 --max-intron 2000 --max-seqs 300 --metaeuk-eval 0.001 --exhaustive-search 1 --metaeuk-tcov 0.25 --allow-deletion 1 --protein 1 --disk-space-limit 100G --compressed 1'},
 	'insert' => {'deltafilteropts' => '-m'},
 );
@@ -167,7 +167,7 @@ dereplicate    filter orthogroups (aux\/filterOG.pl) and situate elements in
                genomic regions. skipped without --orthologs and --gff.
 pair-viz       draw each element and its insertion site.
 genome-viz     draw each genome. skipped unless turned on in --control.
-locus-viz      draw each region. skipped unless turned on in --control.
+locus-viz      draw each region. skipped without --orthologs and --gff.
 
 only genes of the tyr gene set are used to find captains and elements. genes of
 all other gene sets are labels in the output. a gene that is found with more
@@ -249,11 +249,12 @@ main: {
 	my @commandlines = ("bash", "metaeuk", "hmmsearch", "bedtools", "samtools", "makeblastdb", "blastn", "nucmer", "delta-filter", "show-coords", "mafft", "epa-ng", "gappa");
 	push @commandlines, "circos" if ($control->{'pair-viz'}->{'run'} eq 'yes' || $control->{'genome-viz'}->{'run'} eq 'yes');
 	push @commandlines, "mcl" if ($control->{'subfamily'}->{'method'} eq 'mcl' || $control->{'cargotype'}->{'method'} eq 'mcl');
-	push @commandlines, "Rscript" if ($control->{'locus-viz'}->{'run'} eq 'yes');
-	push @commandlines, "minimap2" if ($control->{'locus-viz'}->{'run'} eq 'yes' && $control->{'locus-viz'}->{'aligner'} eq 'minimap2');
+	# regions are only found, and can only be drawn, with both --gff and --orthologs
+	my $DRAWREGIONS = ($control->{'locus-viz'}->{'run'} eq 'yes' && defined $opts{'gff'} && defined $opts{'orthologs'}) ? 1 : 0;
+	push @commandlines, "minimap2" if ($DRAWREGIONS == 1 && $control->{'locus-viz'}->{'aligner'} eq 'minimap2');
 	Commandline_check(\@commandlines);
-	if ($control->{'locus-viz'}->{'run'} eq 'yes' && system("Rscript -e 'library(gggenomes)' >/dev/null 2>&1") != 0) {
-		Stop_run("locus-viz is turned on in --control, but the R package gggenomes could not be loaded");
+	if ($DRAWREGIONS == 1 && system("Rscript -e 'library(gggenomes)' >/dev/null 2>&1") != 0) {
+		Stop_run("the R package gggenomes is needed by locus-viz, but could not be loaded. Either install it, or set run = no in the [locus-viz] section of --control to skip these figures");
 	}
 
 	######################
@@ -304,9 +305,6 @@ main: {
 		$parameters{'dereplicate'}{'orthologs'} = File_md5($opts{'orthologs'});
 	}
 	undef $genes;
-	if ($control->{'locus-viz'}->{'run'} eq 'yes' && $FINDREGIONS == 0) {
-		Print_warning("locus-viz is turned on in --control, but will be skipped because it draws regions, which are only found with both --gff and --orthologs");
-	}
 
 	# add all parameters in the control file, and the gene sets
 	foreach my $section (keys %{$control}) {

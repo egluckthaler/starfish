@@ -420,7 +420,8 @@ EOF
     # the template must be accepted as a control file, and a control file with a typo
     # must stop launch with an error status before any work starts
     # (the printed lines are checked at the end)
-    starfish launch --template > launch/template.txt
+    # (figures are turned off in the template so that it can be read without R)
+    starfish launch --template | sed 's/^run = yes/run = no /' > launch/template.txt
     sed 's/^flanking = 3/flankin = 3/' launch/control.txt > launch/typo.txt
     starfish launch -a ome2assembly.txt -x macpha6 -o launch/typo -c launch/typo.txt > logs/launch_typo.log 2>&1 && die "starfish launch should exit with an error status when the control file has a switch that doesn't exist" || true
 
