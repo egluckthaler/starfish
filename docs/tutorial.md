@@ -284,7 +284,7 @@ A beautiful example of a true positive:
   src="../assets/true_positive_insertion.png"
   style="display: left; margin: 0 auto; max-width: 100px">
 
-we have simplified the inspection process to enable users to use circos to visualize nucmer alignments of elements and their flanking regions against their empty sites (takes ~2min):
+we have simplified the inspection process to enable users to use circos to visualize nucmer alignments of elements and their flanking regions against their empty sites (takes ~1min; ```-T``` sets how many figures are drawn at the same time):
 ```
 mkdir pairViz
 starfish pair-viz -m all -t empty -T 2 -A nucmer -a ome2assembly.txt -b elementFinder/macpha6.elements.bed -S elementFinder/macpha6.elements.named.stats -o pairViz/

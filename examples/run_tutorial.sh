@@ -25,7 +25,7 @@ docs/installation.md), and are skipped if foldseek is not in your PATH.
   -T, --threads INT   number of threads to use. Default: 2
   -o, --outdir DIR    directory to run the tutorial in. Must not exist yet,
                       unless --check-only is given. Default: test/
-      --skip-viz      skip the pair-viz and locus-viz visualization steps
+      --skip-viz      skip the pair-viz, genome-viz and locus-viz visualization steps
       --check-only    do not run anything; only check the output of an
                       existing run in --outdir
   -h, --help          print this message and exit
@@ -277,6 +277,23 @@ element_finder(){
     if [[ $SKIPVIZ -eq 0 ]]; then
         mkdir pairViz
         sf pair-viz pair-viz -m all -t empty -T "$THREADS" -A nucmer -a ome2assembly.txt -b elementFinder/macpha6.elements.bed -S elementFinder/macpha6.elements.named.stats -o pairViz/
+
+        # the same figures with a different number of threads (not part of the tutorial), which must be
+        # the same whether or not they are drawn at the same time (compared at the end). Two elements
+        # have the same empty contig, so this also tests that figures don't share temporary files
+        mkdir pairViz_threads pairAli pairAli_threads
+        sf pair-viz_threads pair-viz -m all -t empty -T "$otherThreads" -A nucmer -a ome2assembly.txt -b elementFinder/macpha6.elements.bed -S elementFinder/macpha6.elements.named.stats -o pairViz_threads/
+        sf pair-viz_mafft pair-viz -m all -t empty -T "$THREADS" -A mafft -u 1000 -d 1000 -a ome2assembly.txt -b elementFinder/macpha6.elements.bed -S elementFinder/macpha6.elements.named.stats -o pairAli/
+        sf pair-viz_mafft_threads pair-viz -m all -t empty -T "$otherThreads" -A mafft -u 1000 -d 1000 -a ome2assembly.txt -b elementFinder/macpha6.elements.bed -S elementFinder/macpha6.elements.named.stats -o pairAli_threads/
+
+        # visualize all elements and insertion sites in each genome (not part of the tutorial).
+        # the second run starts with an empty circos color cache file, which circos must not use:
+        # it finds one if another circos process has only just started to write it, and then fails
+        mkdir genomeViz genomeViz_threads logs/tmp
+        sf genome-viz genome-viz -m all -T "$THREADS" -a ome2assembly.txt -b elementFinder/macpha6.elements.bed -S elementFinder/macpha6.elements.named.stats -o genomeViz/
+        touch "logs/tmp/circos.colorlist.$(perl -MSys::Hostname -e 'print hostname').dat"
+        (unset USERNAME; export TMPDIR="$PWD/logs/tmp"; sf genome-viz_threads genome-viz -m all -T "$otherThreads" -a ome2assembly.txt -b elementFinder/macpha6.elements.bed -S elementFinder/macpha6.elements.named.stats -o genomeViz_threads/)
+        rm -r logs/tmp
     fi
 }
 
@@ -378,6 +395,7 @@ switches_test(){
     section "Command line switches"
     starfish insert --scaffolds scaffolds.txt -h > logs/switch_insert.log 2>&1 || true
     starfish pair-viz --mafftopts '--auto --reorder' -h > logs/switch_pair-viz.log 2>&1 || true
+    starfish genome-viz --threads 2 -h > logs/switch_genome-viz.log 2>&1 || true
     starfish locus-viz --ticks 10000 -h > logs/switch_locus-viz.log 2>&1 || true
     starfish cargo --thresh 0.2,0.9 -h > logs/switch_cargo.log 2>&1 || true
     starfish augment --bygenome --allcontigs -h > logs/switch_augment.log 2>&1 || true
@@ -536,6 +554,23 @@ check_same(){
     fi
 }
 
+# all files with the same extension in two directories must be identical
+check_same_files(){
+    local dir=$1 other=$2 extension=$3 file n=0 different=""
+    for file in "$dir"/*."$extension"; do
+        [[ -s $file ]] || continue
+        n=$((n + 1))
+        cmp -s "$file" "$other/$(basename "$file")" || different="$different $(basename "$file")"
+    done
+    if [[ $n -eq 0 ]]; then
+        fail "$dir contains no .$extension files"
+    elif [[ -n $different ]]; then
+        fail "different .$extension files in $dir and $other:$different"
+    else
+        pass "same $n .$extension file(s) in $dir and $other"
+    fi
+}
+
 check_png(){
     local dir=$1 n
     n=$(find "$dir" -name '*.png' -size +0 2>/dev/null | wc -l)
@@ -576,7 +611,7 @@ check_output(){
     check_line extend "$EXPECT_EXTEND"
     check_line unknown_switch "$EXPECT_UNKNOWN_SWITCH"
     local command
-    for command in insert pair-viz locus-viz cargo augment; do
+    for command in insert pair-viz genome-viz locus-viz cargo augment; do
         check_line "switch_$command" "usage: starfish $command [args]"
     done
     check_line dereplicate "$EXPECT_DEREPLICATE"
@@ -698,7 +733,12 @@ check_output(){
     for mat in regionFinder/*.mat; do check_file "$mat"; done
 
     # figures
-    [[ -d pairViz ]] && check_png pairViz
+    local dir
+    for dir in pairViz genomeViz; do
+        [[ -d $dir ]] && check_png "$dir" && check_same_files "$dir" "${dir}_threads" png
+    done
+    [[ -d pairViz ]] && check_same_files pairViz pairViz_threads links.tsv
+    [[ -d pairAli ]] && check_same_files pairAli pairAli_threads mafft
     [[ -d locusViz ]] && check_png locusViz && check_labels locusViz
     [[ -d launch/out/pairViz ]] && check_value "figures in launch/out/pairViz" "$EXPECT_ELEMENTS" "$(find launch/out/pairViz -name '*.png' -size +0 | wc -l)"
     [[ -d launch/out/locusViz ]] && check_value "figures in launch/out/locusViz" "$(find locusViz -name '*.png' -size +0 | wc -l)" "$(find launch/out/locusViz -name '*.png' -size +0 | wc -l)"

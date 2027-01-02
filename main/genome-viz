@@ -10,7 +10,7 @@ use FileHandle;
 use POSIX;
 $|=1;
 # Fishtank lib
-use Fishtank::Utils qw(dim_2_hash Parse_known_elements Commandline_check Calculate_pairwise_mashdist Add_genome_to_sequence Sort_bed_hash_by_coordinate Filter_out_first_key Parse_upstream_region_from_gene Reverse_gene_hash Filter_in_first_key Parse_duf3435_from_regions Reverse_complement Fasta_hash Fasta_hash_nospace Fasta_hash_many_files Gff_gene_hash Glofish_bed_hash dim_0_hash dim_1_hash Open_FH Format_check_fasta Format_check_gff);
+use Fishtank::Utils qw(dim_2_hash Parse_known_elements Commandline_check Execute_figures Execute_circos Calculate_pairwise_mashdist Add_genome_to_sequence Sort_bed_hash_by_coordinate Filter_out_first_key Parse_upstream_region_from_gene Reverse_gene_hash Filter_in_first_key Parse_duf3435_from_regions Reverse_complement Fasta_hash Fasta_hash_nospace Fasta_hash_many_files Gff_gene_hash Glofish_bed_hash dim_0_hash dim_1_hash Open_FH Format_check_fasta Format_check_gff);
 
 sub usage {
 	my $message = shift;
@@ -35,6 +35,8 @@ Required, if --mode single:
 -q, --que         STR    query genomeID.
 
 Required, with defaults:
+-T, --threads     INT    max number of genomes to draw at the same time.
+                         (default: 1)
 -s, --separator   STR    character separating genomeID from featureID.
                          (default: '_')
 -l, --length      INT    min length of contigs to visualize, in bp.
@@ -75,6 +77,7 @@ main: {
 		'separator|s=s',
 		'que|q=s',
 		'length|l=i',
+		'threads|T=i',
 		'empty|e=i',
 		'color1=s',
 		'color2=s',
@@ -152,7 +155,17 @@ main: {
 		print "[$datestring] executing circos..\n";
 		
 		# print .kar, .config and .coords files
-		Circos_wrapper($allCoords, $id2sequence, $opts{'length'}, $opts{'color1'}, $opts{'color2'}, $opts{'color3'}, $opts{'outdir'}, $opts{'force'});
+		# draw up to --threads genomes at the same time
+		my @genomeIDs = nsort keys %{$allCoords};
+		my ($failedGenomes) = Execute_figures(\@genomeIDs, $opts{'threads'}, sub {
+			my ($genomeID) = @_;
+			Circos_wrapper({$genomeID => $allCoords->{$genomeID}}, $id2sequence, $opts{'length'}, $opts{'color1'}, $opts{'color2'}, $opts{'color3'}, $opts{'outdir'}, $opts{'force'});
+			return(0);
+		});
+		if (scalar @{$failedGenomes} > 0) {
+			$datestring = localtime();
+			die "\n\n[$datestring] error: could not draw ".join(", ", @{$failedGenomes}).", exiting..\n";
+		}
 
 		$datestring = localtime();
 		print "[$datestring] done\n";
@@ -171,6 +184,14 @@ sub Circos_wrapper {
 		# skip if .png exists
 		if (-f -f "$outprefix.png" && $FORCE != 1) {
 			print "[$datestring] $outprefix.png exists, skipping circos plotting\n";
+			next;
+		}
+
+		unlink("$outprefix.png"); # otherwise an outdated figure is kept if circos fails
+
+		# skip if there are no contigs to draw
+		if (scalar(grep { length($id2sequence->{$_}) >= $MINLENGTH } keys %{$allCoords->{$genomeID}}) == 0) {
+			print "[$datestring] warning: $genomeID has no contigs with elements or insertion sites that are at least $MINLENGTH bp, skipping\n";
 			next;
 		}
 
@@ -234,6 +255,8 @@ chromosomes_units = 100000
 
 <<include colors_fonts_patterns.conf>>
 <<include housekeeping.conf>>
+# otherwise all circos processes share 1 color cache file, and fail if they read it while it is being written
+color_lists_use* = no
 
 # IMAGE
 <image>
@@ -419,8 +442,8 @@ thickness          = 2p
  		}
 		print $configOUT "</plots>\n";
 			
-		my ($circosCheck) = system("circos -conf $configFile -outputfile $outprefix >/dev/null 2>&1");
-		if ($circosCheck != 0) { die "\n\n[$datestring] error: could not execute circos on commandline for $genomeID, exiting..\n$!\n";}
+		my ($circosCheck) = Execute_circos($configFile, $outprefix);
+		if ($circosCheck ne '0') { die "\n\n[$datestring] error: could not execute circos on commandline for $genomeID\n$circosCheck\n";}
 	}
 			
 }
@@ -651,5 +674,10 @@ sub Opts_check {
 	}
 	if (not defined $opts->{'length'}) {
 		$opts->{'length'} = 50000;
+	}
+	if (not defined $opts->{'threads'}) {
+		$opts->{'threads'} = 1;
+	} elsif ($opts->{'threads'} < 1) {
+		usage("\nError: --threads must be at least 1\n");
 	}
 }
