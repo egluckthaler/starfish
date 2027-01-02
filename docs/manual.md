@@ -156,7 +156,7 @@ tyr   db/captainRefs/captainRefs_1028.hmm   db/captainRefs/captainRefs_1028.fast
 
 The ```[filterOG]``` section sets which orthogroups are given to ```starfish dereplicate```. By default, orthogroups found in a single genome (```absent = n-2```, where n is the number of genomes in ```--orthologs```) or with more than 8 copies in any genome (```copies = 8```) are removed.
 
-Alignments between elements and their insertion sites are drawn by default (```[pair-viz]```). Figures of each genome (```[genome-viz]```) and each region (```[locus-viz]```, which needs the R package ```gggenomes```) are not, but can be turned on with ```run = yes```.
+Alignments between elements and their insertion sites are drawn by default (```[pair-viz]```). Figures of each genome (```[genome-viz]```) and each region (```[locus-viz]```, which needs ```R``` with the ```gggenomes``` and ```svglite``` packages) are not, but can be turned on with ```run = yes```. Regions are drawn one after the other, which takes about a minute per region for the example data with 4 threads.
 
 ### Threads and memory
 

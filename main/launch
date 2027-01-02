@@ -801,8 +801,9 @@ main: {
 			Run_command('locus-viz', "mkdir -p locusViz");
 			my ($failCheck) = Run_command('locus-viz', "starfish locus-viz -T $THREADS -m region -a ome2assembly.txt -b $elementBase.bed -x $PREFIX -o locusViz/ -r $regionBase.regions.txt -d $regionBase.dereplicated.txt -j $regionBase.region_genotype_jaccard.sim -g ome2consolidatedGFF.txt --tags $tagFile --gc $gcFile".(($gffOpts ne $sepOpts) ? substr($gffOpts, length($sepOpts)) : "").Switch_string('locus-viz', $control, $switches), 1);
 			# starfish locus-viz does not report figures that gggenomes could not draw, but it always prints an R script for them
-			my @missing = grep { ! -s $_ } map { (my $png = $_) =~ s/\.R$/.png/; $png } glob("locusViz/*.R");
-			push @missing, "all regions" if (scalar(glob("locusViz/*.R")) == 0);
+			my @scripts = glob("locusViz/*.R");
+			my @missing = grep { ! -s $_ } map { (my $png = $_) =~ s/\.R$/.png/; $png } @scripts;
+			push @missing, "all regions" if (scalar @scripts == 0);
 			if ($failCheck != 0 || scalar @missing > 0) {
 				push @failedFigures, "locus-viz (".join(", ", @missing).")";
 			} else {

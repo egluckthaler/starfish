@@ -394,8 +394,8 @@ launch_test(){
     mkdir launch
 
     # everything that differs from the default values in starfish launch --template
-    local pairviz=yes
-    [[ $SKIPVIZ -eq 1 ]] && pairviz=no
+    local viz=yes
+    [[ $SKIPVIZ -eq 1 ]] && viz=no
     cat > launch/control.txt <<EOF
 [genes]
 tyr   db/captainRefs/captainRefs_1028.hmm   db/captainRefs/captainRefs_1028.fasta
@@ -411,7 +411,10 @@ copies = 5
 flanking = 3
 
 [pair-viz]
-run = $pairviz
+run = $viz
+
+[locus-viz]
+run = $viz
 EOF
 
     # the template must be accepted as a control file, and a control file with a typo
@@ -684,6 +687,7 @@ check_output(){
     [[ -d pairViz ]] && check_png pairViz
     [[ -d locusViz ]] && check_png locusViz
     [[ -d launch/out/pairViz ]] && check_value "figures in launch/out/pairViz" "$EXPECT_ELEMENTS" "$(find launch/out/pairViz -name '*.png' -size +0 | wc -l)"
+    [[ -d launch/out/locusViz ]] && check_value "figures in launch/out/locusViz" "$(find locusViz -name '*.png' -size +0 | wc -l)" "$(find launch/out/locusViz -name '*.png' -size +0 | wc -l)"
     if [[ -d schematicViz ]]; then
         check_png schematicViz
         check_file schematicViz/macpha6.mp040_s00001.svg
