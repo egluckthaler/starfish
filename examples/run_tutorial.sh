@@ -686,6 +686,7 @@ check_output(){
     [[ -d launch/out/pairViz ]] && check_value "figures in launch/out/pairViz" "$EXPECT_ELEMENTS" "$(find launch/out/pairViz -name '*.png' -size +0 | wc -l)"
     if [[ -d schematicViz ]]; then
         check_png schematicViz
+        check_file schematicViz/macpha6.mp040_s00001.svg
         check_value "tick marks in schematicViz" "$EXPECT_TICKS" "$(grep -c 'tick$' schematicViz/macpha6.mp040_s00001.ticks.config || true)"
     fi
 

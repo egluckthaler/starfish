@@ -121,7 +121,12 @@ fi
 
 ## Additional dependencies
 
-The R package `gggenomes` is used in some visualization commands and can be installed by visiting [the gggenomes github page](https://github.com/thackl/gggenomes)
+`R` and the R packages `gggenomes` and `svglite` are used by `starfish locus-viz`. They are installed with starfish from v2.1.0 onwards, and by `starfish.yml`. For earlier versions, install them in an environment of their own and add that environment to the end of your PATH:
+
+```
+conda create -n gggenomes -c conda-forge r-gggenomes=1.2.0 r-svglite
+export PATH=$PATH:$(conda info --base)/envs/gggenomes/bin
+```
 
 `foldseek` is only used by `starfish structurefilter`. It can't be installed in the same conda environment as starfish because its dependencies conflict with those of other tools starfish uses, so install it in an environment of its own and add that environment to the end of your PATH:
 
