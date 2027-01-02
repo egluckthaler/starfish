@@ -6,6 +6,7 @@ use File::Basename;
 use Getopt::Long qw(:config auto_abbrev no_ignore_case);
 use Sort::Naturally;
 use Storable;
+use POSIX ();
 use FileHandle;
 $|=1;
 # Fishtank lib
@@ -19,6 +20,10 @@ my $maxStarshipLengthFlag = 800000;
 my $minStarshipLengthFlag = 6000;
 my $maxCaptainDistanceFlag = 3000;
 my $maxFlankLength = 100000;
+
+# Names of the searches in the checkpoint files, and the number that Predict_boundaries returns if captains make it through all of them
+my @checkpointNames = ("element_upstream_search", "empty_downstream_search", "empty_boundary_filter", "refined_boundary_search", "alignment_check_search");
+my $maxSearches = 6;
 
 sub usage {
 	my $message = shift;
@@ -39,7 +44,8 @@ Required:
 Required, with defaults:
 -s, --separator     STR    character separating genomeID from featureID.
                            (default: '_')
--T, --threads       INT    number of threads for parallel BLASTn search.
+-T, --threads       INT    number of genomes to process at the same time, with 1
+                           thread each. extra threads are split among genomes.
                            (default: 2)
 --upstream          I-I    bp range to search upstream of candidate captains.
                            (default: 0-8000)
@@ -190,99 +196,37 @@ delta-filt             $opts{deltafilteropts}\n\n";
 		# make checkpoint directory for good filekeeping
 		system("mkdir $opts{'outdir'}/checkpoints") if (! -d "$opts{'outdir'}/checkpoints");
 
-	############################
-	#### DE NOVO ALIGNMENTS ####
-	############################
-		
-		$datestring = localtime();
-		print "[$datestring] parsing upstream regions of ".scalar(keys(%{$candidateCaptains}))." candidate $opts{'idtag'} captains..\n";
-
-		$datestring = localtime();
-		if (scalar(keys(%{$candidateCaptains})) == 0) { die "\n\n[$datestring]: found 0 candidate $opts{'idtag'} captains with upstream regions, exiting..\n";}
-		print "[$datestring] searching for hits to the upstream regions of ".scalar(keys(%{$elementUpstreams}))." candidate $opts{'idtag'} captains..\n";
-
-		# Search sequence in other genomes for hits to regions upstream of candidate captains
-		# prints each captain search to checkpoint file, and picks up from last search if file exists
-		# restrict by within taxon searches only, if desired
-		# checkpointing works such that you can add new genomes to an existing file and all captains will be searched against them
-		# and any new captains in the new genomes will be searched against everything else
-		# structured: @{$elementUpstreamHits{$capID}{$starshipID}{$capContigID}{$emptyContigID }}, $sstart, $ssend, $sstrand, $tag, '.';
-		my ($emptyUpstreamHits) = Element_upstream_search($elementUpstreams, $assemblies, $opts{'separator'}, $opts{'pid'}, $opts{'hsp'}, $opts{'blastopts'},  $opts{'outdir'}, $opts{'prefix'}, $taxa, $taxaExclude, $scaffolds, $ome2assemblyPath, $dbPath, $threads);
-		
-		$datestring = localtime();
-		if (scalar(keys(%{$emptyUpstreamHits})) == 0) { die "\n\n[$datestring]: found 0 $opts{'idtag'} captains with candidate insertion sites, exiting..\n";}
-		print "[$datestring] found ".scalar(keys(%{$emptyUpstreamHits}))." $opts{'idtag'} captains with candidate insertion sites\n";		
-
-		# Grab regions downstream and adjacent to empty site upstream
-		# structured: @{$emptyDownstreams{$capID}{$starshipID}{$capContigID}{$emptyContigID}}, $sstart, $ssend, $sstrand, $tag, '.';
-		my ($emptyDownstreams) = Parse_downstream_region_from_empty($emptyUpstreamHits, $assemblies, $opts{'downstream'}, $opts{'separator'});
-		
-		$datestring = localtime();
-		print "[$datestring] searching for hits to the downstream regions of candidate insertion sites for ".scalar(keys(%{$emptyDownstreams}))." $opts{'idtag'} captains that are also downstream of those captains..\n";
-
-		# Search sequence downstream of candidate captains with sequence adjacent to hit
-		# prints each captain search to checkpoint file, and picks up from last search if file exists
-		# Right now we identify the longest HSP on the captain contig. We could restrict
-		# this search by the downstream captain coordinates if we wanted, but not sure its worth it
-		# structured: @{$elementDownstreamHits{$capID}{$starshipID}{$capContigID}{$emptyContigID}}, $sstart, $ssend, $sstrand, $tag, '.';
-		my ($elementDownstreamHits) = Empty_downstream_search($emptyDownstreams, $assemblies, $opts{'separator'}, $opts{'pid'}, $opts{'hsp'}, $opts{'blastopts'}, $opts{'outdir'}, $opts{'prefix'}, $threads);
-		
-		# Check how far away captains are from any hits that are downstream of them
-		# if they pass the length cutoffs, these are candidate element insertions!
-		# structured: @{$candidateBoundaries{$capID}{$starshipID}{$capContigID}{$emptyContigID}}, $elementBegin, $elementEnd, strand, '.', '.';
-		my ($candidateBoundaries) = Identify_element_boundaries($elementUpstreams, $elementDownstreamHits, $opts{'separator'}, $opts{'length'});
-
 	##############################
-	#### BOUNDARY REFINEMENT  ####
+	#### PREDICT BOUNDARIES   ####
 	##############################
 
-		# do a sanity check to make sure that the upstream boundary does not match the downstream boundary, filters out false positives 
-		# also get the absolute boundaries for empty sites
-		# structured: @{$emptyBoundaries{$capID}{$starshipID}{$capContigID}{$emptyContigID}}, $emptyBegin, $emptyEnd, strand, '.', '.';
-		$datestring = localtime();		
-		if (scalar(keys(%{$candidateBoundaries})) == 0) { die "\n\n[$datestring]: found 0 $opts{'idtag'} captains with candidate insertion site boundaries, exiting..\n";}
-		print "[$datestring] filtering out similar upstream and downstream flanks of insertion sites associated with ".scalar(keys(%{$candidateBoundaries}))." candidate $opts{'idtag'} captains..\n";
+		# decide how many genomes to work on at the same time
+		# all captains are processed together, as in previous versions of this script, if there is only 1 thread or only 1 genome with captains,
+		# or if there are checkpoint files from a run where all captains were processed together
+		# structured: {genome}{capID} = 1
+		my $genome2captains = Group_captains_by_genome($candidateCaptains, $opts{'separator'});
+		my $checkpointPrefix = "$opts{'outdir'}/checkpoints/$opts{'prefix'}";
+		my $oldCheckpoints = scalar(grep { -f "$checkpointPrefix.insert.$_.checkpoint" } @checkpointNames);
+		my $genomeCheckpoints = 0;
+		foreach my $genome (keys %{$genome2captains}) {
+			$genomeCheckpoints += scalar(grep { -f "$checkpointPrefix.$genome.insert.$_.checkpoint" } @checkpointNames);
+		}
 
-		my ($emptyBoundaries) = Filter_empty_boundaries($emptyUpstreamHits, $emptyDownstreams, $opts{'separator'}, $opts{'length'}, $opts{'pid'}, $opts{'updowncov'},  $opts{'blastopts'}, $assemblies, $opts{'outdir'}, $opts{'prefix'});
-
-		# Refine alignment coordinates for all candidates by aligning the contiguous empty
-		# sequence site (from upstreamBegin to DownstreamEnd) to the entire contiguous
-		# element (from upstreamBegin to DownstreamEnd) 
-		# structured: @{$refinedInsertions{$capID}{$emptyContigID}}, $elementBegin, $elementEnd, $elementStrand, $emptyBegin, $emptyEnd, $emptyStrand;
-		# remove any elements that are < minLength and > maxLength (opts{'length'})
-		# filter out any insertion sites that >$maxEmpty, these are likely false positives
-
-		$datestring = localtime();		
-		if (scalar(keys(%{$candidateBoundaries})) == 0) { die "\n\n[$datestring]: found 0 $opts{'idtag'} captains with candidate insertion site boundaries, exiting..\n";}
-		print "[$datestring] refining boundary predictions of ".scalar(keys(%{$candidateBoundaries}))." candidate $opts{'idtag'} captains with insertion sites..\n";
-
-		my ($refinedBoundaries) = Refine_element_boundaries($candidateCaptains, $candidateBoundaries, $emptyBoundaries, $assemblies, $opts{'separator'}, $opts{'length'}, $opts{'pid'}, $opts{'blastopts'}, $opts{'hsp'}, $threads, $opts{'outdir'}, $opts{'prefix'});
-
+		# structured: @{$finalBoundaries{$capID}{$emptyContigID}}, $elementBegin, $elementEnd, $elementStrand, $emptyBegin, $emptyEnd, $emptyStrand, $flankCoverage;
+		# notFound contains a message if none of the captains made it through all of the searches
+		my ($finalBoundaries, $notFound);
+		if ($oldCheckpoints > 0 || (($threads == 1 || scalar(keys %{$genome2captains}) <= 1) && $genomeCheckpoints == 0)) {
+			if ($oldCheckpoints > 0 && $threads > 1 && scalar(keys %{$genome2captains}) > 1) {
+				$datestring = localtime();
+				print "[$datestring] found checkpoint files from a run where genomes were not processed in parallel, so continuing that run in the same way..\n";
+			}
+			($finalBoundaries, undef, $notFound) = Predict_boundaries($candidateCaptains, $elementUpstreams, $elementUpstreams, $assemblies, $taxa, $taxaExclude, $scaffolds, $ome2assemblyPath, $dbPath, $threads, $opts{'prefix'}, \%opts);
+		} else {
+			($finalBoundaries, $notFound) = Predict_boundaries_by_genome($genome2captains, $candidateCaptains, $elementUpstreams, $assemblies, $taxa, $taxaExclude, $scaffolds, $ome2assemblyPath, $dbPath, $threads, \%opts);
+		}
 		$datestring = localtime();
-		if (scalar(keys(%{$refinedBoundaries})) == 0) { die "\n\n[$datestring]: found 0 $opts{'idtag'} captains with refined insertion sites, exiting..\n";}
-		print "[$datestring] found ".scalar(keys(%{$refinedBoundaries}))." candidate $opts{'idtag'} captains with refined insertion sites\n";
+		if (defined $notFound) { die "\n\n[$datestring]: $notFound, exiting..\n";}
 
-	#################################
-	#### INSERTION SANITY CHECK  ####
-	#################################
-
-		$datestring = localtime();
-		print "[$datestring] aligning ".scalar(keys(%{$refinedBoundaries}))." candidate elements back to candidate insertion site contigs to make sure the element is really missing..\n";
-
-		# occassionally, we get false positives where an element, as defined by its insert
-		# boundaries, is more or less contiguous with the regions surrounding the putative insertion site
-		# this seems to happen most often when an inversion breakpoint is located within an element
-		# the sequence of "true" inserted element should not be located anywhere else on
-		# the contig with the putative insertion site
-		# here, we do a quick mummer alignment of candidate elements back to the empty site contig
-		# we use mummer so that we can use the --mum option of best 1:1 alignments
-		# if >MAXCOV of the element is present on the contig, then remove it
-		# to decrease chance of filtering out true insertions that differ in position on the same homologous contig,
-		# restrict the coverage comparison to +/- $maxFlankLength bp
-		# only run if elementLength > min elementLengthFlag, because small elements may be filtered out if other DUF3435s exist on the contig
-		# @{$finalBoundaries{$capID}{$emptyContigID}}, $elementBegin, $elementEnd, $elementStrand, $emptyBegin, $emptyEnd, $emptyStrand, $flankCoverage;
-		my ($finalBoundaries) = Insert_alignment_check($refinedBoundaries, $candidateCaptains, $assemblies, $opts{'separator'}, $opts{'pid'}, $opts{'insertcov'}, $opts{'nucmeropts'}, $opts{'deltafilteropts'}, $opts{'outdir'}, $opts{'prefix'}, $threads);
-		
 	##########################################
 	#### FILTER INSERT BOUNDARIES & PRINT ####
 	##########################################
@@ -312,6 +256,250 @@ delta-filt             $opts{deltafilteropts}\n\n";
 	$datestring = localtime();
 	print "[$datestring] done\n";
 	
+}
+
+# search for the insertion sites of a set of captains, and predict the boundaries of their elements
+# PREFIX is used to name all checkpoint and temporary files, so it must be unique to this set of captains
+# allUpstreams contains the upstream regions of all captains in all genomes, not just the captains in this set
+# if no captains make it through a search, returns the number of that search and a message that describes it
+sub Predict_boundaries {
+	my ($candidateCaptains, $elementUpstreams, $allUpstreams, $assemblies, $taxa, $taxaExclude, $scaffolds, $ome2assemblyPath, $dbPath, $threads, $PREFIX, $opts) = @_;
+
+	############################
+	#### DE NOVO ALIGNMENTS ####
+	############################
+		
+		my $datestring = localtime();
+		print "[$datestring] parsing upstream regions of ".scalar(keys(%{$candidateCaptains}))." candidate $opts->{'idtag'} captains..\n";
+
+		$datestring = localtime();
+		if (scalar(keys(%{$candidateCaptains})) == 0) { return({}, 1, "found 0 candidate $opts->{'idtag'} captains with upstream regions");}
+		print "[$datestring] searching for hits to the upstream regions of ".scalar(keys(%{$elementUpstreams}))." candidate $opts->{'idtag'} captains..\n";
+
+		# Search sequence in other genomes for hits to regions upstream of candidate captains
+		# prints each captain search to checkpoint file, and picks up from last search if file exists
+		# restrict by within taxon searches only, if desired
+		# checkpointing works such that you can add new genomes to an existing file and all captains will be searched against them
+		# and any new captains in the new genomes will be searched against everything else
+		# structured: @{$elementUpstreamHits{$capID}{$starshipID}{$capContigID}{$emptyContigID }}, $sstart, $ssend, $sstrand, $tag, '.';
+		my ($emptyUpstreamHits) = Element_upstream_search($elementUpstreams, $allUpstreams, $assemblies, $opts->{'separator'}, $opts->{'pid'}, $opts->{'hsp'}, $opts->{'blastopts'},  $opts->{'outdir'}, $PREFIX, $taxa, $taxaExclude, $scaffolds, $ome2assemblyPath, $dbPath, $threads);
+		
+		$datestring = localtime();
+		if (scalar(keys(%{$emptyUpstreamHits})) == 0) { return({}, 2, "found 0 $opts->{'idtag'} captains with candidate insertion sites");}
+		print "[$datestring] found ".scalar(keys(%{$emptyUpstreamHits}))." $opts->{'idtag'} captains with candidate insertion sites\n";		
+
+		# Grab regions downstream and adjacent to empty site upstream
+		# structured: @{$emptyDownstreams{$capID}{$starshipID}{$capContigID}{$emptyContigID}}, $sstart, $ssend, $sstrand, $tag, '.';
+		my ($emptyDownstreams) = Parse_downstream_region_from_empty($emptyUpstreamHits, $assemblies, $opts->{'downstream'}, $opts->{'separator'});
+		
+		$datestring = localtime();
+		print "[$datestring] searching for hits to the downstream regions of candidate insertion sites for ".scalar(keys(%{$emptyDownstreams}))." $opts->{'idtag'} captains that are also downstream of those captains..\n";
+
+		# Search sequence downstream of candidate captains with sequence adjacent to hit
+		# prints each captain search to checkpoint file, and picks up from last search if file exists
+		# Right now we identify the longest HSP on the captain contig. We could restrict
+		# this search by the downstream captain coordinates if we wanted, but not sure its worth it
+		# structured: @{$elementDownstreamHits{$capID}{$starshipID}{$capContigID}{$emptyContigID}}, $sstart, $ssend, $sstrand, $tag, '.';
+		my ($elementDownstreamHits) = Empty_downstream_search($emptyDownstreams, $assemblies, $opts->{'separator'}, $opts->{'pid'}, $opts->{'hsp'}, $opts->{'blastopts'}, $opts->{'outdir'}, $PREFIX, $threads);
+		
+		# Check how far away captains are from any hits that are downstream of them
+		# if they pass the length cutoffs, these are candidate element insertions!
+		# structured: @{$candidateBoundaries{$capID}{$starshipID}{$capContigID}{$emptyContigID}}, $elementBegin, $elementEnd, strand, '.', '.';
+		my ($candidateBoundaries) = Identify_element_boundaries($elementUpstreams, $elementDownstreamHits, $opts->{'separator'}, $opts->{'length'});
+
+	##############################
+	#### BOUNDARY REFINEMENT  ####
+	##############################
+
+		# do a sanity check to make sure that the upstream boundary does not match the downstream boundary, filters out false positives 
+		# also get the absolute boundaries for empty sites
+		# structured: @{$emptyBoundaries{$capID}{$starshipID}{$capContigID}{$emptyContigID}}, $emptyBegin, $emptyEnd, strand, '.', '.';
+		$datestring = localtime();		
+		if (scalar(keys(%{$candidateBoundaries})) == 0) { return({}, 3, "found 0 $opts->{'idtag'} captains with candidate insertion site boundaries");}
+		print "[$datestring] filtering out similar upstream and downstream flanks of insertion sites associated with ".scalar(keys(%{$candidateBoundaries}))." candidate $opts->{'idtag'} captains..\n";
+
+		my ($emptyBoundaries) = Filter_empty_boundaries($emptyUpstreamHits, $emptyDownstreams, $opts->{'separator'}, $opts->{'length'}, $opts->{'pid'}, $opts->{'updowncov'},  $opts->{'blastopts'}, $assemblies, $opts->{'outdir'}, $PREFIX);
+
+		# Refine alignment coordinates for all candidates by aligning the contiguous empty
+		# sequence site (from upstreamBegin to DownstreamEnd) to the entire contiguous
+		# element (from upstreamBegin to DownstreamEnd) 
+		# structured: @{$refinedInsertions{$capID}{$emptyContigID}}, $elementBegin, $elementEnd, $elementStrand, $emptyBegin, $emptyEnd, $emptyStrand;
+		# remove any elements that are < minLength and > maxLength (opts{'length'})
+		# filter out any insertion sites that >$maxEmpty, these are likely false positives
+
+		$datestring = localtime();		
+		if (scalar(keys(%{$candidateBoundaries})) == 0) { return({}, 4, "found 0 $opts->{'idtag'} captains with candidate insertion site boundaries");}
+		print "[$datestring] refining boundary predictions of ".scalar(keys(%{$candidateBoundaries}))." candidate $opts->{'idtag'} captains with insertion sites..\n";
+
+		my ($refinedBoundaries) = Refine_element_boundaries($candidateCaptains, $candidateBoundaries, $emptyBoundaries, $assemblies, $opts->{'separator'}, $opts->{'length'}, $opts->{'pid'}, $opts->{'blastopts'}, $opts->{'hsp'}, $threads, $opts->{'outdir'}, $PREFIX);
+
+		$datestring = localtime();
+		if (scalar(keys(%{$refinedBoundaries})) == 0) { return({}, 5, "found 0 $opts->{'idtag'} captains with refined insertion sites");}
+		print "[$datestring] found ".scalar(keys(%{$refinedBoundaries}))." candidate $opts->{'idtag'} captains with refined insertion sites\n";
+
+	#################################
+	#### INSERTION SANITY CHECK  ####
+	#################################
+
+		$datestring = localtime();
+		print "[$datestring] aligning ".scalar(keys(%{$refinedBoundaries}))." candidate elements back to candidate insertion site contigs to make sure the element is really missing..\n";
+
+		# occassionally, we get false positives where an element, as defined by its insert
+		# boundaries, is more or less contiguous with the regions surrounding the putative insertion site
+		# this seems to happen most often when an inversion breakpoint is located within an element
+		# the sequence of "true" inserted element should not be located anywhere else on
+		# the contig with the putative insertion site
+		# here, we do a quick mummer alignment of candidate elements back to the empty site contig
+		# we use mummer so that we can use the --mum option of best 1:1 alignments
+		# if >MAXCOV of the element is present on the contig, then remove it
+		# to decrease chance of filtering out true insertions that differ in position on the same homologous contig,
+		# restrict the coverage comparison to +/- $maxFlankLength bp
+		# only run if elementLength > min elementLengthFlag, because small elements may be filtered out if other DUF3435s exist on the contig
+		# @{$finalBoundaries{$capID}{$emptyContigID}}, $elementBegin, $elementEnd, $elementStrand, $emptyBegin, $emptyEnd, $emptyStrand, $flankCoverage;
+		my ($finalBoundaries) = Insert_alignment_check($refinedBoundaries, $candidateCaptains, $assemblies, $opts->{'separator'}, $opts->{'pid'}, $opts->{'insertcov'}, $opts->{'nucmeropts'}, $opts->{'deltafilteropts'}, $opts->{'outdir'}, $PREFIX, $threads);
+
+	return($finalBoundaries, $maxSearches, undef);
+}
+
+# run Predict_boundaries on multiple genomes at the same time, with 1 forked process per genome
+# forked processes share the memory used by the assemblies with this process
+sub Predict_boundaries_by_genome {
+	my ($genome2captains, $candidateCaptains, $elementUpstreams, $assemblies, $taxa, $taxaExclude, $scaffolds, $ome2assemblyPath, $dbPath, $threads, $opts) = @_;
+
+	# start with the genomes that have the most captains, so that the longest searches don't run by themselves at the end
+	my @genomes = sort { scalar(keys %{$genome2captains->{$b}}) <=> scalar(keys %{$genome2captains->{$a}}) || ncmp($a, $b) } keys %{$genome2captains};
+	my $totalGenomes = scalar(@genomes);
+	
+	# if there are more threads than genomes, split them evenly
+	my $maxProcesses = $threads;
+	$maxProcesses = $totalGenomes if ($totalGenomes < $threads);
+	my $threadsPerGenome = int($threads / $maxProcesses);
+
+	my $datestring = localtime();
+	print "[$datestring] searching for insertion sites of captains from $totalGenomes genomes, $maxProcesses at a time with $threadsPerGenome thread(s) each. The output of each genome is printed when it is done..\n";
+
+	# if this process is stopped, stop all of the processes that it started
+	my %pid2genome;
+	my $stopAll = sub { 
+		my $signal = shift;
+		kill('TERM', keys %pid2genome); 
+		die "\n\nstopped by signal $signal, exiting..\n";
+	};
+	local $SIG{'TERM'} = $stopAll;
+	local $SIG{'INT'} = $stopAll;
+	local $SIG{'CHLD'} = 'DEFAULT'; # otherwise waitpid can't tell when a process is done
+
+	my (%finalBoundaries, @failed, $notFound);
+	my ($doneGenomes, $furthestSearch) = (0, 0);
+	my @queue = @genomes;
+	while (scalar(@queue) > 0 || scalar(keys %pid2genome) > 0) {
+
+		# start processes until the maximum number are running
+		while (scalar(@queue) > 0 && scalar(keys %pid2genome) < $maxProcesses) {
+			my $genome = shift @queue;
+			my $resultFile = "$opts->{'outdir'}/checkpoints/$opts->{'prefix'}.$genome.insert.result";
+			my $logFile = "$opts->{'outdir'}/checkpoints/$opts->{'prefix'}.$genome.insert.log";
+			unlink($resultFile) if (-f $resultFile);
+
+			my $pid = fork();
+			if (not defined $pid) {
+				my $error = $!;
+				kill('TERM', keys %pid2genome);
+				$datestring = localtime();
+				die "\n\n[$datestring] error: could not fork a process for $genome, exiting..\n$error\n";
+			} elsif ($pid == 0) {
+				# child: POSIX::_exit skips the parent's END blocks
+				$SIG{'TERM'} = 'DEFAULT';
+				$SIG{'INT'} = 'DEFAULT';
+				POSIX::_exit(Predict_boundaries_in_genome($genome, $genome2captains->{$genome}, $resultFile, $logFile, $candidateCaptains, $elementUpstreams, $assemblies, $taxa, $taxaExclude, $scaffolds, $ome2assemblyPath, $dbPath, $threadsPerGenome, $opts));
+			}
+			$pid2genome{$pid} = $genome;
+		}
+
+		# wait for any of the running processes to finish
+		my $pid = waitpid(-1, 0);
+		my $exitStatus = $?;
+		next if (not exists $pid2genome{$pid});
+		my $genome = delete $pid2genome{$pid};
+		my $resultFile = "$opts->{'outdir'}/checkpoints/$opts->{'prefix'}.$genome.insert.result";
+		my $logFile = "$opts->{'outdir'}/checkpoints/$opts->{'prefix'}.$genome.insert.log";
+		$doneGenomes++;
+
+		$datestring = localtime();
+		print "\n[$datestring] output from genome $genome, with ".scalar(keys %{$genome2captains->{$genome}})." candidate $opts->{'idtag'} captains ($doneGenomes / $totalGenomes genomes done):\n";
+		if (-f $logFile) {
+			open(my $IN, '<', $logFile) or die "\n\n[$datestring] error: could not open $logFile for reading, exiting..\n$!\n";
+			while (my $line = <$IN>) {
+				print $line;
+			}
+			close($IN);
+			unlink($logFile);
+		}
+		
+		if ($exitStatus != 0 || ! -f $resultFile) {
+			push @failed, $genome;
+			next;
+		}
+
+		# captains are unique to each genome, so there is nothing to overwrite
+		my $result = Load_checkpoint($resultFile);
+		$finalBoundaries{$_} = $result->{'boundaries'}->{$_} foreach (keys %{$result->{'boundaries'}});
+		unlink($resultFile);
+
+		# keep track of the furthest search that captains from any genome made it to
+		if ($result->{'search'} > $furthestSearch) {
+			$furthestSearch = $result->{'search'};
+			$notFound = $result->{'message'};
+		}
+	}
+
+	$datestring = localtime();
+	if (scalar(@failed) > 0) {
+		die "\n\n[$datestring] error: the searches for ".scalar(@failed)." out of $totalGenomes genomes failed, see the messages above: ".join(", ", nsort @failed)."\nAll completed searches were saved, so run the same command again to continue. Exiting..\n";
+	}
+	print "\n[$datestring] finished searching for insertion sites of captains from all $totalGenomes genomes\n";
+
+	return(\%finalBoundaries, $notFound);
+}
+
+# Runs in a forked child process; returns 0 on success, 1 on failure.
+sub Predict_boundaries_in_genome {
+	my ($genome, $captainIDs, $resultFile, $logFile, $candidateCaptains, $elementUpstreams, $assemblies, $taxa, $taxaExclude, $scaffolds, $ome2assemblyPath, $dbPath, $threads, $opts) = @_;
+
+	my $success = eval {
+		open(STDOUT, '>', $logFile) or die "could not open $logFile for writing: $!\n";
+		STDOUT->autoflush(1);
+
+		# only keep captains from this genome
+		my (%genomeCaptains, %genomeUpstreams);
+		foreach my $capID (keys %{$captainIDs}) {
+			$genomeCaptains{$capID} = $candidateCaptains->{$capID};
+			$genomeUpstreams{$capID} = $elementUpstreams->{$capID} if (exists $elementUpstreams->{$capID});
+		}
+
+		my ($boundaries, $search, $message) = Predict_boundaries(\%genomeCaptains, \%genomeUpstreams, $elementUpstreams, $assemblies, $taxa, $taxaExclude, $scaffolds, $ome2assemblyPath, $dbPath, $threads, "$opts->{'prefix'}.$genome", $opts);
+		if (defined $message) {
+			my $datestring = localtime();
+			print "[$datestring] $message\n";
+		}
+		Save_checkpoint({'boundaries' => $boundaries, 'search' => $search, 'message' => $message}, $resultFile);
+		1;
+	};
+	if (not $success) {
+		print STDERR "\n\nerror while searching for insertion sites of captains from genome $genome: $@\n";
+		return(1);
+	}
+	return(0);
+}
+
+sub Group_captains_by_genome {
+	my ($captains, $SEP) = @_;
+	my %genome2captains;
+	foreach my $capID (keys %{$captains}) {
+		my ($genome) = split/$SEP/, $capID;
+		$genome2captains{$genome}{$capID} = 1;
+	}
+	return(\%genome2captains);
 }
 
 sub Print_stats {
@@ -767,10 +955,9 @@ sub Refine_element_boundaries {
 
 				# execute blast, with element contig as query and empty contigs as subjectDB
 				my $blastString = `blastn -query $elementFile -query_loc ${absElementBegin}-${absElementEnd} -db $dbPath -seqidlist $idFile.alias -num_threads $threads -outfmt 6 $blastnDefaults -perc_identity $minPercID`;
-				if (not defined $blastString) {
+				if ($? != 0) { # don't store failed searches in the checkpoint file, because they would be mistaken for searches with no hits
 					my $datestring = localtime();
-					print "[$datestring] error: could not execute blastn on the commandline for empty contigs in $idFile vs captain contig $capContigID, skipping:\nblastn -query $elementFile -db $dbPath -seqidlist $idFile.alias -num_threads $threads -outfmt 6 $blastnDefaults -perc_identity $minPercID\n";
-					next;
+					die "\n\n[$datestring] error: could not execute blastn on the commandline for empty contigs in $idFile vs captain contig $capContigID, exiting:\nblastn -query $elementFile -db $dbPath -seqidlist $idFile.alias -num_threads $threads -outfmt 6 $blastnDefaults -perc_identity $minPercID\n";
 				}
 				
 				# parse HSPs based on unique captain contig - empty contig coordinates that we are attempting to refine
@@ -1084,11 +1271,14 @@ sub Filter_empty_boundaries {
 							print $downOUT ">$emptyContigID.down\n$downSeq\n";
 				
 							# execute blast, with empty as query and element as subject
-							my $blastString = `blastn -query $upFile -subject $downFile -outfmt 6 $blastnDefaults -perc_identity $minPercID`;
-							if (not defined $blastString) {
-								my $datestring = localtime();
-								print "[$datestring] error: could not execute blastn on the commandline for $emptyContigID upstream and downstream, skipping:\nblastn -query $upFile -subject $downFile -outfmt 6 $blastnDefaults -perc_identity $minPercID\n";
-								next;
+							# a region that is 1bp long at the very end of a contig has no sequence here, which makes blastn fail, so there is nothing to compare
+							my $blastString = '';
+							if (length($upSeq) > 0 && length($downSeq) > 0) {
+								$blastString = `blastn -query $upFile -subject $downFile -outfmt 6 $blastnDefaults -perc_identity $minPercID`;
+								if ($? != 0) { # don't store failed searches in the checkpoint file, because they would be mistaken for searches with no hits
+									my $datestring = localtime();
+									die "\n\n[$datestring] error: could not execute blastn on the commandline for $emptyContigID upstream and downstream, exiting:\nblastn -query $upFile -subject $downFile -outfmt 6 $blastnDefaults -perc_identity $minPercID\n";
+								}
 							}
 						
 							# clean up
@@ -1313,9 +1503,9 @@ sub Empty_downstream_search {
 
 				# execute blast
 				my $blastString = `blastn -query $emptyFile -db $dbPath -seqidlist $idFile.alias -num_threads $threads -outfmt 6 $blastnDefaults -perc_identity $minPercID`;
-				if (not defined $blastString) {
-					print "[$datestring] error: could not execute blastn on the commandline for empty downstream regions against subject genome $capGenome, skipping:\nblastn -query $emptyFile -db $dbPath -seqidlist $idFile.alias -num_threads $threads -outfmt 6 $blastnDefaults -perc_identity $minPercID\n";
-					next;
+				if ($? != 0) { # don't store failed searches in the checkpoint file, because they would be mistaken for searches with no hits
+					my $datestring = localtime();
+					die "\n\n[$datestring] error: could not execute blastn on the commandline for empty downstream regions against subject genome $capGenome, exiting:\nblastn -query $emptyFile -db $dbPath -seqidlist $idFile.alias -num_threads $threads -outfmt 6 $blastnDefaults -perc_identity $minPercID\n";
 				} 
 				# Find best HSP (the longest) per QUERY sequence vs the capContig
 				# coordinates are oriented in 5'-3', and tag is 'upstream'
@@ -1416,7 +1606,7 @@ sub Parse_downstream_region_from_empty {
 }
 
 sub Element_upstream_search {
-	my ($elementUpstreams, $assemblies, $SEP, $minPercID, $minHSPlength, $blastnDefaults, $OUTDIR, $PREFIX, $taxa, $taxaExclude, $scaffolds, $ome2assemblyPath, $dbPath, $threads) = @_;
+	my ($elementUpstreams, $allUpstreams, $assemblies, $SEP, $minPercID, $minHSPlength, $blastnDefaults, $OUTDIR, $PREFIX, $taxa, $taxaExclude, $scaffolds, $ome2assemblyPath, $dbPath, $threads) = @_;
 	
 	# since this step can take a really long time, save each blastn search to file, and 
 	# re-read file if starting over
@@ -1455,11 +1645,12 @@ sub Element_upstream_search {
 	}
 
 	# stores coordinates of upstream all candidate captains so they can be ignored during search
+	# this must include captains from all genomes, otherwise regions upstream of captains in other genomes are mistaken for insertion sites
 	my %forbiddenCoords; 
-	foreach my $queCap (keys %{$elementUpstreams}) {
-		foreach my $queStarship (keys %{$elementUpstreams->{$queCap}}) {
-			foreach my $queContigID (keys %{$elementUpstreams->{$queCap}->{$queStarship}}) {
-				my ($forbiddenBegin, $forbiddenEnd) = @{$elementUpstreams->{$queCap}->{$queStarship}->{$queContigID}};
+	foreach my $queCap (keys %{$allUpstreams}) {
+		foreach my $queStarship (keys %{$allUpstreams->{$queCap}}) {
+			foreach my $queContigID (keys %{$allUpstreams->{$queCap}->{$queStarship}}) {
+				my ($forbiddenBegin, $forbiddenEnd) = @{$allUpstreams->{$queCap}->{$queStarship}->{$queContigID}};
 				next if ($forbiddenBegin eq 'NA');
 				$forbiddenCoords{$queContigID}{"${forbiddenBegin}-${forbiddenEnd}"} = 1;
 			}
@@ -1588,9 +1779,9 @@ sub Element_upstream_search {
 				
 					# execute blast for this captain against all empty genomes to be examined
 					my $blastString = `blastn -query $elementFile -query_loc ${upstreamBegin}-${upstreamEnd} -db $dbPath -seqidlist $idFile.alias -outfmt 6 -num_threads $threads $blastnDefaults -perc_identity $minPercID`;
-					if (not defined $blastString) {
-						print "[$datestring] error: could not execute blastn on the commandline for $capID upstream region, skipping:\nblastn -query $elementFile -query_loc ${upstreamBegin}-${upstreamEnd} -db $dbPath -seqidlist $idFile.alias -outfmt 6 -num_threads $threads $blastnDefaults -perc_identity $minPercID\n";
-						next;
+					if ($? != 0) { # don't store failed searches in the checkpoint file, because they would be mistaken for searches with no hits
+						my $datestring = localtime();
+						die "\n\n[$datestring] error: could not execute blastn on the commandline for $capID upstream region, exiting:\nblastn -query $elementFile -query_loc ${upstreamBegin}-${upstreamEnd} -db $dbPath -seqidlist $idFile.alias -outfmt 6 -num_threads $threads $blastnDefaults -perc_identity $minPercID\n";
 					}
 
 					# Find best HSP (the longest) per GENOME 
