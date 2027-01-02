@@ -24,7 +24,7 @@ create a new conda environment with starfish:
 conda create -c egluckthaler -n starfish python=3.8 starfish
 ```
 
-this installs the latest stable version. To install the latest beta version instead (currently v2.0, which this documentation describes):
+this installs the latest stable version. To install the latest beta version instead (currently v2.1.0, which this documentation describes):
 
 ```
 conda create -c egluckthaler/label/beta -n starfish python=3.8 starfish
@@ -67,7 +67,7 @@ or using singularity:
 singularity pull oras://ghcr.io/egluckthaler/starfish:latest
 ```
 
-to pull a specific version, including a beta version, replace `latest` with its number, e.g. `starfish:2.0.1`
+to pull a specific version, including a beta version, replace `latest` with its number, e.g. `starfish:2.1.0`
 
 ### Option 4: clone repo via git (works on linux machines)
 

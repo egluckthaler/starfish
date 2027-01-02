@@ -8,7 +8,7 @@ use Cwd 'abs_path';
 $|=1;
 
 # Change software version here (also update version in meta.yaml)
-my $VERSION = "2.0.1";
+my $VERSION = "2.1.0";
 
 sub usage {
 	my $message = shift;
