@@ -399,9 +399,36 @@ sub Execute_gggenomes {
 			$gcFeatures = "geom_wiggle(aes(z=score, group=seq_id), feats(gc), fill=\"lavenderblush4\", offset=-.3, height=.38, bounds=c(.5,0.15,0.65)) +";
 		}
 		
+		# labels are as long as their names, no matter how long the sequences are, so by default they are cut off if sequences are short
+		# measure them, and widen the figure on the left by only what is missing. this does not change the scale of the figure
+		my $labelFunction = q/# widen the figure if there is not enough space for the labels on the left
+# returns the plot and its new width
+fit_labels <- function(plot, width, unitsPerInch) {
+  grDevices::pdf(NULL) # to measure text without creating a file
+  on.exit(grDevices::dev.off())
+  built = ggplot2::ggplot_build(plot)
+  widths = grid::convertWidth(ggplot2::ggplot_gtable(built)$widths, "in", valueOnly = TRUE)
+  panelWidth = max(width \/ unitsPerInch - sum(widths), 0.5)
+  xRange = built$layout$panel_params[[1]]$x.range
+  inchPerBase = panelWidth \/ diff(xRange)
+  labels = do.call(rbind, lapply(built$data, function(x) if (all(c("label", "hjust", "size") %in% names(x))) x[x$hjust == 1, c("x", "label", "size")]))
+  labels = labels[labels$label %in% regionSeqs$seq_id, ]
+  labelWidths = sapply(seq_len(nrow(labels)), function(i) grid::convertWidth(grid::grobWidth(grid::textGrob(labels$label[i], gp = grid::gpar(fontsize = labels$size[i] * ggplot2::.pt))), "in", valueOnly = TRUE))
+  missing = max(labelWidths * 1.05 + 0.05 - (labels$x - xRange[1]) * inchPerBase)
+  if (missing > 0) {
+    plot = plot + expand_limits(x = min(ggplot2::layer_scales(plot)$x$range$range) - missing \/ inchPerBase)
+    width = width + 1.1 * missing * unitsPerInch # the axis is also expanded by 5% on each side
+  }
+  list(plot = plot, width = width)
+}
+/;
+
+		my $unitsPerInch = ($UNITS eq 'cm') ? 2.54 : 1;
+
 		if ($MODE eq 'schematic') {
 			print $OUT qq/#!\/usr\/bin\/env Rscript
 library(gggenomes)
+$labelFunction
 regionGenes = utils::read.table(\"$geneConfig\", header = T, sep = '\t')
 regionSeqs = utils::read.table(\"$seqConfig\", header = T, sep = '\t')
 regionFeats = utils::read.table(\"$featConfig\", header = T, sep = '\t')
@@ -421,14 +448,16 @@ schematic <- gggenomes(genes = regionGenes, seqs = regionSeqs, feats = regionFea
   geom_feat_text(data=feats(ticks), aes(label=feat_id), nudge_y=-0.25, check_overlap = TRUE, size = 1.5) +
   theme_void() + 
   theme(plot.margin = unit(c(0.1,0.1,0.1,0.1), "cm"))
-ggsave(\"$outPNG\", plot = schematic, units = "px", height = 200, width = lengthFrac)
-ggsave(\"$outSVG\", plot = schematic, units = "px", height = 200, width = lengthFrac)
+fitted = fit_labels(schematic, lengthFrac, 300) # ggsave uses 300 px per inch
+ggsave(\"$outPNG\", plot = fitted\$plot, units = "px", height = 200, width = fitted\$width)
+ggsave(\"$outSVG\", plot = fitted\$plot, units = "px", height = 200, width = fitted\$width)
 /;		
 		
 		} elsif ($MODE eq 'element' || $MODE eq 'region') {
 		
 			print $OUT qq/#!\/usr\/bin\/env Rscript
 library(gggenomes)
+$labelFunction
 regionGenes = utils::read.table(\"$geneConfig\", header = T, sep = '\t')
 regionSeqs = utils::read.table(\"$seqConfig\", header = T, sep = '\t')
 regionFeats = utils::read.table(\"$featConfig\", header = T, sep = '\t')
@@ -447,8 +476,9 @@ align <- gggenomes(genes = regionGenes, seqs = regionSeqs, feats = regionFeats, 
   geom_gene(aes(fill=name), show.legend = T, shape = 3) + $gcFeatures
   scale_fill_manual("Gene tags", values = c("cap" = "#ff0000", "tyr" = "#ff0000", "d37" = "#92e9ff", "fre" = "#b17227", "plp" = "#fdb735", "nlr" = "#048dfb"), na.value = "cornsilk3") +
   geom_gene_tag(aes(label=name), size = 2, nudge_y=0.1, check_overlap = FALSE)
-ggsave(\"$outPNG\", plot = align, units = \"$UNITS\", height = heightFrac, width = widthFrac, limitsize = FALSE)
-ggsave(\"$outSVG\", plot = align, units = \"$UNITS\", height = heightFrac, width = widthFrac, limitsize = FALSE)
+fitted = fit_labels(align, widthFrac, $unitsPerInch)
+ggsave(\"$outPNG\", plot = fitted\$plot, units = \"$UNITS\", height = heightFrac, width = fitted\$width, limitsize = FALSE)
+ggsave(\"$outSVG\", plot = fitted\$plot, units = \"$UNITS\", height = heightFrac, width = fitted\$width, limitsize = FALSE)
 /;
 		}
 		
