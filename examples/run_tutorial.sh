@@ -546,6 +546,19 @@ check_png(){
     fi
 }
 
+# labels on the left end at position x; they are cut off if they are longer than that
+check_labels(){
+    local dir=$1 labels
+    labels=$(cat "$dir"/*.svg 2>/dev/null | perl -ne 'while (m/<text x=.([-\d.]+).[^>]*text-anchor=.end.[^>]*textLength=.([\d.]+)px/g) { $total++; $cut++ if ($1 < $2); } END { print $cut + 0, " of ", $total + 0; }')
+    if [[ "$labels" == "0 of 0" ]]; then
+        fail "could not find any labels in the .svg figures in $dir"
+    elif [[ "$labels" == "0 of "* ]]; then
+        pass "labels cut off in $dir: $labels"
+    else
+        fail "labels cut off in $dir: $labels"
+    fi
+}
+
 check_output(){
     section "Checking output against expected results"
 
@@ -686,11 +699,12 @@ check_output(){
 
     # figures
     [[ -d pairViz ]] && check_png pairViz
-    [[ -d locusViz ]] && check_png locusViz
+    [[ -d locusViz ]] && check_png locusViz && check_labels locusViz
     [[ -d launch/out/pairViz ]] && check_value "figures in launch/out/pairViz" "$EXPECT_ELEMENTS" "$(find launch/out/pairViz -name '*.png' -size +0 | wc -l)"
     [[ -d launch/out/locusViz ]] && check_value "figures in launch/out/locusViz" "$(find locusViz -name '*.png' -size +0 | wc -l)" "$(find launch/out/locusViz -name '*.png' -size +0 | wc -l)"
     if [[ -d schematicViz ]]; then
         check_png schematicViz
+        check_labels schematicViz
         check_file schematicViz/macpha6.mp040_s00001.svg
         check_value "tick marks in schematicViz" "$EXPECT_TICKS" "$(grep -c 'tick$' schematicViz/macpha6.mp040_s00001.ticks.config || true)"
     fi
