@@ -142,7 +142,7 @@ minOverlap     $opts{minOverlap}\n\n";
 		}
 
 		# combine all metaeuk amino acid predictions into a single file (move .codon.fas predictions out first)
-		system("mv $opts{outdir}/metaeukData/*.codon.fas $opts{outdir}/metaeukData/codon");
+		system("mv $opts{outdir}/metaeukData/*.codon.fas $opts{outdir}/metaeukData/codon") if (my @files = glob("$opts{outdir}/metaeukData/*.codon.fas"));
 		system("cat $opts{outdir}/metaeukData/*.fas > $opts{outdir}/$opts{prefix}.fas");
 		system("cat $opts{outdir}/metaeukData/*.gff > $opts{outdir}/$opts{prefix}.gff");
 		

@@ -1,13 +1,30 @@
 <!--- TOC START -->
 ## Table of Contents
 
-   1. [Overview](#overview)
-   2. [Prepare workspace](#prepare-workspace)
-   3. [Gene finder module](#gene-finder-module)
-   4. [Element finder and classifier module](#element-finder-and-classifier-module)
-   5. [Region finder module](#region-finder-module)
+   1. [Quick start](#quick-start)
+   2. [Overview](#overview)
+   3. [Prepare workspace](#prepare-workspace)
+   4. [Gene finder module](#gene-finder-module)
+   5. [Element finder and classifier module](#element-finder-and-classifier-module)
+   6. [Region finder module](#region-finder-module)
 
 <!--- TOC END -->
+
+## Quick start
+
+The whole workflow can be run with one command. It needs a table with the path to each genome's assembly and, if available, a table with the path to each genome's gff3 and a file with all orthogroups:
+
+```
+starfish launch -a ome2assembly.txt -g ome2gff.txt -O ann/macph6.gene2og.mcl -x macpha6 -o launch/ -T 4
+```
+
+to change any of the parameters, print a control file with all default values, edit it, and add it to the command above with ```--control```:
+
+```
+starfish launch --template > starfish.control.txt
+```
+
+The steps below do the same thing one command at a time. We recommend going through them at least once to learn what each step does and how to evaluate its output. To try ```starfish launch``` on the example data, first follow [Prepare workspace](#prepare-workspace) to make the input files, and set ```flanking = 3``` in the ```[dereplicate]``` section of the control file to find the same regions as in this tutorial. All details are in the [manual](manual.md#launch).
 
 ## Overview
 

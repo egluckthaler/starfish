@@ -21,6 +21,10 @@ https:\/\/github.com\/egluckthaler\/starfish
 
 usage: starfish <command> [args]
 
+Run the whole workflow:
+   launch             execute all commands of the main workflow in order, with
+                      one control file.
+
 Gene finder module:
    annotate           de novo HMM-validated gene annotation with metaeuk.
    consolidate        combine new and existing gene annotations.
@@ -98,6 +102,10 @@ main: {
 		print STDERR "[$datestring] error: starfish extend was retired in v2.0.1.\n";
 		print STDERR "Element boundaries are predicted with starfish insert.\n";
 		exit 1;
+	} elsif ($COMMAND eq 'launch') {
+		usage("\n[$datestring] error: the \'launch\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/launch");
+		print "[$datestring] executing command: starfish launch $ARGS\n" if (not grep { m/^--te/ } @ARGV); # --template prints a file, so don't add anything to it
+		exit run_command('perl', '-I', $starfishLIB, "$starfishDIR/main/launch", @ARGV);
 	} elsif ($COMMAND eq 'coverage') {
 		usage("\n[$datestring] error: the \'coverage\' script should be located in $starfishDIR/main/, but it\'s not..\n") if (! -f "$starfishDIR/main/coverage");
 		print "[$datestring] executing command: starfish coverage $ARGS\n";
@@ -209,6 +217,6 @@ sub Opts_check {
 	my ($COMMAND) = @_;
 	usage() if (not defined $COMMAND);
 	usage() if ($COMMAND =~ m/^help$|^-h$|^--help$/);
-	usage("\nError: please specify a valid command\n") if ($COMMAND !~ m/^version$|^sim$|^group$|^subfamily$|^structurefilter$|^cargotype$|^dereplicate$|^flank$|^extend$|^summarize$|^insert$|^cargo$|^pair-viz$|^locus-viz$|^coverage$|^genome-viz$|^format$|^format-ncbi$|^annotate$|^family$|^consolidate$|^sketch$|^augment$|^dereplicate-hood$/);
+	usage("\nError: please specify a valid command\n") if ($COMMAND !~ m/^version$|^launch$|^sim$|^group$|^subfamily$|^structurefilter$|^cargotype$|^dereplicate$|^flank$|^extend$|^summarize$|^insert$|^cargo$|^pair-viz$|^locus-viz$|^coverage$|^genome-viz$|^format$|^format-ncbi$|^annotate$|^family$|^consolidate$|^sketch$|^augment$|^dereplicate-hood$/);
 }
 

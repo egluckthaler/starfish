@@ -4,6 +4,8 @@
 # (docs/tutorial.md)
 # on the example data in this directory, then checks that the results match
 # the expected output. Exits non-zero if any step fails or any check fails.
+# It then runs the same analysis with the single command starfish launch, and checks
+# that the results are the same.
 # It also runs the sanity checks of starfish structurefilter, which is not part
 # of the tutorial: a real screen needs a 2.25 GB model download and hours of CPU,
 # but its input checks run in a second and are worth catching here. They are
@@ -129,6 +131,7 @@ main(){
         coverage_test
         consolidate_test
         switches_test
+        launch_test
         if hash foldseek 2>/dev/null; then
             structurefilter_test
         else
@@ -383,6 +386,52 @@ switches_test(){
     starfish sketch -m 10000 -q geneFinder/macpha6_tyr.filt_intersect.ids -g ome2consolidatedGFF.txt -i s -x notaswitch -o geneFinder/ --notaswitch > logs/unknown_switch.log 2>&1 && die "starfish sketch should exit with an error status when given a switch that doesn't exist" || true
 }
 
+## starfish launch
+# Runs the whole workflow with one command and the same parameters as the steps above.
+# Only the tyr gene set is used, to save time
+launch_test(){
+    section "Launch"
+    mkdir launch
+
+    # everything that differs from the default values in starfish launch --template
+    local viz=yes
+    [[ $SKIPVIZ -eq 1 ]] && viz=no
+    cat > launch/control.txt <<EOF
+[genes]
+tyr   db/captainRefs/captainRefs_1028.hmm   db/captainRefs/captainRefs_1028.fasta
+
+[family]
+support = 0       # as above, to save time
+
+[filterOG]
+absent = 1
+copies = 5
+
+[dereplicate]
+flanking = 3
+
+[pair-viz]
+run = $viz
+
+[locus-viz]
+run = $viz
+EOF
+
+    # the template must be accepted as a control file, and a control file with a typo
+    # must stop launch with an error status before any work starts
+    # (the printed lines are checked at the end)
+    # (figures are turned off in the template so that it can be read without R)
+    starfish launch --template | sed 's/^run = yes/run = no /' > launch/template.txt
+    sed 's/^flanking = 3/flankin = 3/' launch/control.txt > launch/typo.txt
+    starfish launch -a ome2assembly.txt -x macpha6 -o launch/typo -c launch/typo.txt > logs/launch_typo.log 2>&1 && die "starfish launch should exit with an error status when the control file has a switch that doesn't exist" || true
+
+    sf launch launch -T "$THREADS" -a ome2assembly.txt -g ome2gff.txt -O ann/macph6.gene2og.mcl -A ann/macph6.gene2emap.txt -x macpha6 -o launch/out -c launch/control.txt
+
+    # the same command again must skip everything, and a changed parameter must stop launch
+    sf launch_again launch -T "$THREADS" -a ome2assembly.txt -g ome2gff.txt -O ann/macph6.gene2og.mcl -A ann/macph6.gene2emap.txt -x macpha6 -o launch/out -c launch/control.txt
+    starfish launch -T "$THREADS" -a ome2assembly.txt -g ome2gff.txt -O ann/macph6.gene2og.mcl -A ann/macph6.gene2emap.txt -x macpha6 -o launch/out -c launch/template.txt > logs/launch_changed.log 2>&1 && die "starfish launch should exit with an error status when a parameter of a finished step has changed" || true
+}
+
 ## starfish structurefilter
 # Only the sanity checks are run here: a real screen needs the 2.25 GB ProstT5
 # model weights and hours of CPU, so it is run by hand rather than in CI.
@@ -473,6 +522,18 @@ check_file(){
             fail "missing or empty file: $file"
         fi
     done
+}
+
+# compare two files, without taking the order of their lines into account
+check_same(){
+    if [[ ! -s "$1" || ! -s "$2" ]]; then
+        fail "missing or empty file: $1 or $2"
+    elif cmp -s <(sort "$1") <(sort "$2"); then
+        pass "same content: $1 and $2"
+    else
+        fail "different content: $1 and $2; first differences:"
+        diff <(sort "$1") <(sort "$2") | head -5 | cut -c1-200 | sed 's/^/        /' || true
+    fi
 }
 
 check_png(){
@@ -579,6 +640,26 @@ check_output(){
         fi
     done
 
+    # starfish launch must find the same elements, classifications and regions as the separate commands
+    check_line launch_typo "flankin"
+    check_line launch_changed "add --restart"
+    check_value "steps repeated by a second starfish launch" 0 "$(grep -c 'starting step' logs/launch_again.log || true)"
+    local file
+    for file in \
+        geneFinder/macpha6.tyr.bed \
+        elementFinder/macpha6.elements.bed \
+        elementFinder/macpha6.elements.feat \
+        elementFinder/macpha6.elements.fna \
+        elementFinder/macpha6.elements.named.stats \
+        elementFinder/macpha6.elements.ann.feat \
+        elementFinder/macpha6.subfamily.downstream.S0.5.tsv \
+        elementFinder/macpha6.cargotype.S0.5.tsv \
+        regionFinder/macpha6.fog3.d600000.m1.regions.txt \
+        regionFinder/macpha6.fog3.d600000.m1.dereplicated.txt \
+        regionFinder/macpha6.famSubfamCargotype.region_counts.txt; do
+        check_same "$file" "launch/out/$file"
+    done
+
     # key output files
     check_file \
         geneFinder/macpha6_tyr.filt_intersect.gff \
@@ -606,6 +687,8 @@ check_output(){
     # figures
     [[ -d pairViz ]] && check_png pairViz
     [[ -d locusViz ]] && check_png locusViz
+    [[ -d launch/out/pairViz ]] && check_value "figures in launch/out/pairViz" "$EXPECT_ELEMENTS" "$(find launch/out/pairViz -name '*.png' -size +0 | wc -l)"
+    [[ -d launch/out/locusViz ]] && check_value "figures in launch/out/locusViz" "$(find locusViz -name '*.png' -size +0 | wc -l)" "$(find launch/out/locusViz -name '*.png' -size +0 | wc -l)"
     if [[ -d schematicViz ]]; then
         check_png schematicViz
         check_file schematicViz/macpha6.mp040_s00001.svg

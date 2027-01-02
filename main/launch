@@ -1,0 +1,1810 @@
+#!/usr/bin/env perl
+use warnings;
+use strict;
+use Data::Dumper;
+use File::Basename;
+use File::Spec;
+use File::Path qw(make_path remove_tree);
+use Getopt::Long qw(:config auto_abbrev no_ignore_case);
+use Sort::Naturally;
+use Digest::MD5;
+use Text::Wrap;
+use Fcntl qw(:flock);
+use FileHandle;
+use POSIX;
+use Cwd qw(abs_path getcwd);
+$|=1;
+# Fishtank lib
+use Fishtank::Utils qw(Commandline_check dim_0_hash dim_1_hash Open_FH);
+
+# All steps in the order that they are executed. Restarting one of them also restarts all steps after it
+my @STEPS = ('metaeuk', 'prepare', 'annotate', 'sketch', 'insert', 'summarize', 'family', 'subfamily', 'cargotype', 'dereplicate', 'pair-viz', 'genome-viz', 'locus-viz');
+
+# All switches that can be changed in the control file, in the order that they are printed by --template
+# Their descriptions, types and defaults are read from the usage message of each command, so there is no need to repeat them here
+# Switches for input files, output files and threads are set by launch itself, and should not be added here
+my @SECTIONS = (
+	['annotate', qw(minOverlap metaeukopts hmmsearchopts)],
+	['sketch', qw(merge flanking idtag)],
+	['insert', qw(upstream downstream length pid hsp insertcov updowncov blastopts nucmeropts deltafilteropts)],
+	['family', qw(minLWR minCov support noFamilyLabel graft graftEach)],
+	['subfamily', qw(region length minlength minid idtag method linkpid linkcov support infl)],
+	['cargotype', qw(minlength minid hsp minrepeat minunmasked nucmeropts idtag method linkpid linkcov support infl happid hapcov nohap)],
+	['filterOG', qw(absent copies)],
+	['dereplicate', qw(flanking mismatching distance emptyconstant fragconstant minrepeat mergecount mergelength maxfrag reverse restrict)],
+	['pair-viz', qw(run upstream downstream nucmeropts deltafilteropts color1 color2 color3 color4 tags)],
+	['genome-viz', qw(run length empty color1 color2 color3)],
+	['locus-viz', qw(run aligner upstream downstream units nucmeropts deltafilteropts minimapopts dedup featureID regionOrder nocap)],
+);
+
+# Default values for switches that have no default in the usage message of their command, or where launch uses another one
+# --metaeukopts and --deltafilteropts are here because their usage messages don't spell out the default value
+my %LAUNCHDEFAULTS = (
+	'sketch' => {'merge' => '10000', 'idtag' => 's'},
+	'subfamily' => {'region' => 'downstream'},
+	'filterOG' => {'absent' => 'n-2', 'copies' => '8'},
+	'pair-viz' => {'run' => 'yes'},
+	'genome-viz' => {'run' => 'no'},
+	'locus-viz' => {'run' => 'yes', 'aligner' => 'nucmer'},
+	'annotate' => {'metaeukopts' => '-v 3 -s 7.5 -e 0.0001 --max-intron 2000 --max-seqs 300 --metaeuk-eval 0.001 --exhaustive-search 1 --metaeuk-tcov 0.25 --allow-deletion 1 --protein 1 --disk-space-limit 100G --compressed 1'},
+	'insert' => {'deltafilteropts' => '-m'},
+);
+
+# Descriptions of switches that only exist in the control file, or that work differently there
+my %LAUNCHDESCRIPTIONS = (
+	'filterOG' => {'absent' => 'max number of genomes missing any given orthogroup. either a number, or n-<number>, where n is the number of genomes in --orthologs. n-2 removes orthogroups found in a single genome.'},
+	'sketch' => {'flanking' => 'size of flanking region to extract, in bp. can\'t be larger than merge.'},
+	'insert' => {'deltafilteropts' => 'options to pass to delta-filter. --hsp and --pid are always added, as -l and -i.'},
+	'pair-viz' => {'run' => 'align each element to its insertion site and draw it with circos, yes or no.'},
+	'genome-viz' => {'run' => 'draw all elements and insertion sites in each genome with circos, yes or no.'},
+	'locus-viz' => {'run' => 'align all genotypes in each region and draw them with gggenomes, yes or no. needs R and gggenomes.'},
+);
+
+# Accepted values for switches that don't accept everything of their type
+my %CHOICES = (
+	'region' => ['downstream', 'captain', 'spacer'],
+	'method' => ['average', 'mcl'],
+	'aligner' => ['nucmer', 'minimap2'],
+	'units' => ['in', 'cm'],
+);
+my %RANGES = (
+	'minOverlap' => [0.000001, 1], 'minLWR' => [0.000001, 1], 'minCov' => [0, 1], 'minid' => [0, 1], 'linkcov' => [0, 1],
+	'hapcov' => [0, 1], 'minunmasked' => [0, 1], 'insertcov' => [0, 1], 'updowncov' => [0, 1], 'mergecount' => [0, 1],
+	'mergelength' => [0, 1], 'pid' => [0, 100], 'linkpid' => [0, 100], 'happid' => [0, 100], 'infl' => [1.000001, 1000],
+);
+
+# Gene sets annotated by default: tag, profile HMM, proteins. All of them ship with starfish
+my @GENESETS = (
+	['tyr', 'db/captainRefs/captainRefs_1028.hmm', 'db/captainRefs/captainRefs_1028.fasta'],
+	['d37', 'db/duf3723.hmm', 'db/duf3723.mycoDB.faa'],
+	['fre', 'db/fre.hmm', 'db/fre.mycoDB.faa'],
+	['plp', 'db/plp.hmm', 'db/plp.mycoDB.faa'],
+	['nlr', 'db/nlr.hmm', 'db/nlr.mycoDB.faa'],
+	['myb', 'db/myb.hmm', 'db/myb.SRG.fa'],
+);
+
+# only genes with this tag are used to find captains and elements. starfish dereplicate also expects this tag
+my $CAPTAINTAG = 'tyr';
+
+# steps that execute one job per genome or figure, and continue with the jobs that are not finished yet if they were interrupted
+my $CONTINUESTEPS = "^(metaeuk|pair-viz|genome-viz)\$";
+
+my $progressFile = "starfish.launch.progress.txt";
+my (%commandHistory, @allWarnings);
+
+sub usage {
+	my $message = shift;
+	my $usage = qq/
+usage: starfish launch [args]
+
+run the whole starfish workflow with one command.
+every step can also be run on its own with the other starfish commands.
+
+Required:
+-a, --assembly    FILE   2 column tsv: genomeID, path to assembly FASTA.
+-x, --prefix      STR    prefix for naming all output files.
+-o, --outdir      DIR    output directory. made if it does not exist. to continue
+                         an interrupted run, use the same directory again.
+
+Required, with defaults:
+-T, --threads     INT    number of threads, and max number of genomes, gene sets
+                         and figures to process at the same time.
+                         (default: 2)
+-s, --separator   STR    character separating genomeID from featureID.
+                         (default: '_')
+-n, --nameField   STR    GFF attribute field where features are named.
+                         (default: 'Name=')
+--targetFeat      STR    feature to parse from GFF file
+                         (default: mRNA)
+
+Optional:
+-g, --gff         FILE   2 column tsv: genomeID, path to GFF.
+                         (genomes can be missing; they are still searched for
+                         elements, but are left out of region finding)
+-O, --orthologs   FILE   MCL-formatted group file of all genes in all genomes.
+                         (if missing, no regions are searched for)
+-r, --repeats     FILE   2 column tsv: genomeID, path to repeat GFF.
+                         (genomes can be missing)
+-A, --ann         FILE   3 column tsv: geneID, fieldID, annotation.
+                         (genomes can be missing)
+-c, --control     FILE   control file with the gene sets to annotate and the
+                         parameters of each step.
+                         (default: use the values printed by --template)
+--restart         STR    restart from this step, and remove the output of this
+                         step and all steps after it. either
+                         'metaeuk', 'prepare', 'annotate', 'sketch', 'insert',
+                         'summarize', 'family', 'subfamily', 'cargotype',
+                         'dereplicate', 'pair-viz', 'genome-viz' or 'locus-viz'.
+--template               print a control file with all default values and exit.
+-h, --help               print more details and exit.
+
+/;
+	if (not defined $message) {
+		$message = $usage;
+	} else {
+		$message = "$message\nuse -h for more details\n\n" ;
+	}
+	die($message);
+}
+
+sub details {
+	my $details = qq/
+details:
+
+steps:
+metaeuk        predict the genes of each gene set in each genome, side by side.
+prepare        make the BLAST database, the combined GFF and the %GC file.
+annotate       validate and name the genes of each gene set (starfish annotate),
+               and add them to the existing genes (starfish consolidate).
+sketch         find the neighborhoods of all tyrs.
+insert         find element boundaries and insertion sites.
+summarize      name elements, and label the genes found in them.
+family         assign captains to families.
+subfamily      group elements into subfamilies.
+cargotype      group elements into cargotypes, and add all classifications to the
+               element metadata.
+dereplicate    filter orthogroups (aux\/filterOG.pl) and situate elements in
+               genomic regions. skipped without --orthologs and --gff.
+pair-viz       draw each element and its insertion site.
+genome-viz     draw each genome. skipped unless turned on in --control.
+locus-viz      draw each region. skipped without --orthologs and --gff.
+
+only genes of the tyr gene set are used to find captains and elements. genes of
+all other gene sets are labels in the output. a gene that is found with more
+than one gene set is labelled with the one that is listed first in --control.
+
+control file: one [section] per command, with one switch and its value per line,
+using the same names as the switches of that command. switches that are left out
+keep their default value. everything after a # is a comment. make one with:
+starfish launch --template > starfish.control.txt
+
+continuing a run: finished steps are skipped if the same command is used again.
+launch stops if the input or the parameters of a finished step have changed, and
+says which step to give to --restart.
+
+output files:
+starfish.control.used.txt    all parameters used, including default values.
+starfish.commands.sh         all commands that were executed.
+<prefix>.consolidated.gff    all existing and new genes.
+blastdb\/                     BLAST database of all assemblies.
+geneFinder\/                  one folder per gene set, and tyr neighborhoods.
+elementFinder\/               element boundaries, sequences and classifications.
+regionFinder\/                regions and region genotypes.
+pairViz\/                     figures of elements and insertion sites.
+genomeViz\/                   figures of genomes.
+locusViz\/                    figures of regions.
+logs\/                        printed output of each step.
+
+/;
+	eval { usage() };
+	die($@ . $details);
+}
+
+main: {
+
+	# parse and check options
+	my %opts;
+	GetOptions(\%opts,
+		'assembly|a=s',
+		'gff|g=s',
+		'orthologs|O=s',
+		'repeats|r=s',
+		'ann|A=s',
+		'control|c=s',
+		'prefix|x=s',
+		'outdir|o=s',
+		'threads|T=i',
+		'separator|s=s',
+		'nameField|namefield|n=s',
+		'targetFeat=s',
+		'restart=s',
+		'template',
+		'h|help') or usage("\nError: could not read the switches provided, see the message above\n");
+
+	# starfish directory, and everything we need to know about the switches of each command
+	# structured: {section}{switch} = [type, default, description]
+	my $starfishDIR = abs_path(dirname(abs_path($0))."/..");
+	details() if (exists $opts{'h'});
+	my ($switches) = Parse_switches($starfishDIR);
+
+	if (defined $opts{'template'}) {
+		my ($defaults, $geneSets) = Default_control($switches);
+		print Format_control($defaults, $geneSets, $switches);
+		exit(0);
+	}
+	Opts_check(\%opts);
+
+	#######################
+	#### CONTROL FILE  ####
+	#######################
+
+	# this is done first, so that typos are found before any work starts
+	# structured: {section}{switch} = value
+	# structured: [[tag, profile, proteins], ..]
+	my ($control, $geneSets) = Default_control($switches);
+	($control, $geneSets) = Parse_control_file($opts{'control'}, $control, $geneSets, $switches) if (defined $opts{'control'});
+	$geneSets = Resolve_gene_sets($geneSets, $starfishDIR);
+
+	# check dependencies
+	my @commandlines = ("bash", "metaeuk", "hmmsearch", "bedtools", "samtools", "makeblastdb", "blastn", "nucmer", "delta-filter", "show-coords", "mafft", "epa-ng", "gappa");
+	push @commandlines, "circos" if ($control->{'pair-viz'}->{'run'} eq 'yes' || $control->{'genome-viz'}->{'run'} eq 'yes');
+	push @commandlines, "mcl" if ($control->{'subfamily'}->{'method'} eq 'mcl' || $control->{'cargotype'}->{'method'} eq 'mcl');
+	# regions are only found, and can only be drawn, with both --gff and --orthologs
+	my $DRAWREGIONS = ($control->{'locus-viz'}->{'run'} eq 'yes' && defined $opts{'gff'} && defined $opts{'orthologs'}) ? 1 : 0;
+	push @commandlines, "minimap2" if ($DRAWREGIONS == 1 && $control->{'locus-viz'}->{'aligner'} eq 'minimap2');
+	Commandline_check(\@commandlines);
+	if ($DRAWREGIONS == 1 && system("Rscript -e 'library(gggenomes)' >/dev/null 2>&1") != 0) {
+		Stop_run("the R package gggenomes is needed by locus-viz, but could not be loaded. Either install it, or set run = no in the [locus-viz] section of --control to skip these figures");
+	}
+
+	######################
+	#### CHECK INPUT  ####
+	######################
+
+	my ($SEP, $NAMEFIELD, $TARGETFEAT, $THREADS, $PREFIX) = ($opts{'separator'}, $opts{'nameField'}, $opts{'targetFeat'}, $opts{'threads'}, $opts{'prefix'});
+
+	my $datestring = localtime();
+	print "[$datestring] checking input files..\n";
+
+	# structured: {genomeID} = absolute path
+	my ($ome2assembly) = Parse_ome_table($opts{'assembly'}, '--assembly');
+	my ($ome2gff, $ome2repeats) = ({}, {});
+	($ome2gff) = Parse_ome_table($opts{'gff'}, '--gff', $ome2assembly) if (defined $opts{'gff'});
+	($ome2repeats) = Parse_ome_table($opts{'repeats'}, '--repeats', $ome2assembly) if (defined $opts{'repeats'});
+
+	# structured: {step}{parameter} = value
+	# contains everything that has an influence on the output of each step, to find out if a finished step can be skipped
+	my %parameters;
+	my $contigs = Check_assemblies($ome2assembly, $SEP, \%parameters);
+	my $genes = Check_gffs($ome2gff, $contigs, $SEP, $NAMEFIELD, $TARGETFEAT, \%parameters);
+	undef $contigs;
+	foreach my $ome (nsort keys %{$ome2repeats}) {
+		my $md5 = File_md5($ome2repeats->{$ome});
+		$parameters{'cargotype'}{"repeats of $ome"} = $md5;
+		$parameters{'dereplicate'}{"repeats of $ome"} = $md5;
+	}
+
+	# warn about incomplete input
+	my $omeCount = scalar keys %{$ome2assembly};
+	Warn_missing_omes($ome2assembly, $ome2gff, "have no gene annotations in --gff. They will be searched for captains and elements, but will be left out of region finding") if (defined $opts{'gff'});
+	Warn_missing_omes($ome2assembly, $ome2repeats, "have no repeat annotations in --repeats, so their repeats will not be masked") if (defined $opts{'repeats'});
+	Print_warning("no gene annotations provided to --gff. Elements will be found, but regions will not") if (not defined $opts{'gff'});
+	if (defined $opts{'ann'}) {
+		my ($annotatedOmes) = Parse_annotated_omes($opts{'ann'}, $SEP);
+		Warn_missing_omes($ome2assembly, $annotatedOmes, "have no functional annotations in --ann");
+		$parameters{'summarize'}{'ann'} = File_md5($opts{'ann'});
+	}
+	my $FINDREGIONS = (defined $opts{'orthologs'} && defined $opts{'gff'}) ? 1 : 0;
+	my $orthologOmeCount = 0;
+	if (not defined $opts{'orthologs'}) {
+		Print_warning("no orthogroups provided to --orthologs, so starfish dereplicate will be skipped and no regions will be found");
+	} else {
+		my ($orthologOmes) = Parse_ortholog_omes($opts{'orthologs'}, $genes, $SEP);
+		$orthologOmeCount = scalar keys %{$orthologOmes};
+		Warn_missing_omes($ome2gff, $orthologOmes, "have no genes in --orthologs, so they will be left out of region finding") if (defined $opts{'gff'});
+		$parameters{'dereplicate'}{'orthologs'} = File_md5($opts{'orthologs'});
+	}
+	undef $genes;
+
+	# add all parameters in the control file, and the gene sets
+	foreach my $section (keys %{$control}) {
+		my $step = ($section eq 'filterOG') ? 'dereplicate' : $section;
+		foreach my $switch (keys %{$control->{$section}}) {
+			next if ($switch eq 'run');
+			my $parameterStep = ($switch eq 'metaeukopts') ? 'metaeuk' : $step;
+			$parameters{$parameterStep}{"[$section] $switch"} = $control->{$section}->{$switch};
+		}
+	}
+	foreach my $geneSet (@{$geneSets}) {
+		my ($tag, $profile, $proteins) = @{$geneSet};
+		$parameters{'metaeuk'}{"[genes] proteins of $tag"} = File_md5($proteins);
+		$parameters{'annotate'}{"[genes] profile of $tag"} = File_md5($profile);
+	}
+	$parameters{'annotate'}{"[genes] gene sets"} = join(",", map { $_->[0] } @{$geneSets});
+	foreach my $step ('prepare', 'annotate') {
+		$parameters{$step}{'--separator'} = $SEP;
+		$parameters{$step}{'--nameField'} = $NAMEFIELD;
+		$parameters{$step}{'--targetFeat'} = $TARGETFEAT;
+	}
+
+	###############################
+	#### PREPARE OUTPUT FOLDER ####
+	###############################
+
+	my $orthologFile = (defined $opts{'orthologs'}) ? File::Spec->rel2abs($opts{'orthologs'}) : undef;
+	my $annFile = (defined $opts{'ann'}) ? File::Spec->rel2abs($opts{'ann'}) : undef;
+
+	make_path($opts{'outdir'}) if (! -d $opts{'outdir'});
+	# all commands are executed from inside the output directory with relative paths, because circos can't write to an absolute path
+	chdir($opts{'outdir'}) or usage("\nError: could not make or enter the directory provided to --outdir\n");
+	my $OUTDIR = getcwd();
+	opendir(my $DIRIN, ".") or Stop_run("could not read directory $OUTDIR");
+	my @existing = grep { $_ !~ m/^\.{1,2}$/ } readdir($DIRIN);
+	closedir($DIRIN);
+	if (scalar @existing > 0 && ! -f $progressFile) {
+		usage("\nError: the directory provided to --outdir already has files in it that are not from starfish launch. Please provide a new or empty directory\n");
+	}
+
+	# only one launch at a time can work in the same directory. the lock is released when this script ends
+	open(my $LOCK, '>>', "$progressFile.lock") or Stop_run("could not write to $OUTDIR");
+	if (! flock($LOCK, LOCK_EX | LOCK_NB) && $! == EWOULDBLOCK) {
+		Stop_run("another starfish launch is already running in $OUTDIR");
+	}
+
+	# structured: {step}{'status'} = 'started' or 'finished'
+	# structured: {step}{'parameter'}{parameter} = value
+	# structured: {step}{'job'}{jobID} = 'finished'
+	my ($progress) = Read_progress($progressFile);
+	if (defined $progress->{'launch'}->{'parameter'}->{'prefix'} && $progress->{'launch'}->{'parameter'}->{'prefix'} ne $PREFIX) {
+		usage("\nError: the run in --outdir was started with --prefix $progress->{'launch'}->{'parameter'}->{'prefix'}. Please use the same prefix, or another directory\n");
+	}
+	$progress->{'launch'}->{'parameter'}->{'prefix'} = $PREFIX;
+	$progress->{'launch'}->{'status'} = 'started';
+
+	# check if any parameters of previous steps have changed, before changing anything in the output directory
+	Check_changed_parameters($progress, \%parameters, $opts{'restart'});
+	Remove_steps($progress, $opts{'restart'}, $PREFIX) if (defined $opts{'restart'});
+	Write_progress($progress);
+
+	system("mkdir -p logs/jobs geneFinder elementFinder");
+	Print_ome_table($ome2assembly, "ome2assembly.txt");
+	Print_ome_table($ome2gff, "ome2gff.txt") if (defined $opts{'gff'});
+	Print_ome_table($ome2repeats, "ome2repeats.txt") if (defined $opts{'repeats'});
+	my ($controlOUT) = Open_FH("starfish.control.used.txt");
+	print $controlOUT Format_control($control, $geneSets, $switches);
+	close($controlOUT);
+
+	# so that the commands in starfish.commands.sh are the exact ones that were executed
+	$ENV{'PATH'} = "$starfishDIR/bin:$ENV{'PATH'}";
+	$ENV{'STARFISHDIR'} = $starfishDIR;
+	Print_commands($OUTDIR, $starfishDIR);
+
+	$datestring = localtime();
+	print "[$datestring] found $omeCount genomes, ".scalar(keys %{$ome2gff})." with gene annotations and ".scalar(keys %{$ome2repeats})." with repeat annotations\n";
+	print "[$datestring] gene sets to annotate: ".join(", ", map { $_->[0] } @{$geneSets})."\n";
+	print "[$datestring] all parameters are printed to $OUTDIR/starfish.control.used.txt\n";
+
+	# options for commands that parse GFF files and sequence names
+	my $sepOpts = ($SEP eq '_') ? "" : " -s ".Quote($SEP);
+	my $gffOpts = $sepOpts;
+	$gffOpts .= " -n ".Quote($NAMEFIELD) if ($NAMEFIELD ne 'Name=');
+	$gffOpts .= " --targetFeat ".Quote($TARGETFEAT) if ($TARGETFEAT ne 'mRNA');
+
+	##################
+	#### METAEUK  ####
+	##################
+
+	# search each genome for each gene set. starfish annotate skips this search if its output already exists
+	# tyr searches take the longest, so they go first
+	my @orderedSets = ((grep { $_->[0] eq $CAPTAINTAG } @{$geneSets}), (grep { $_->[0] ne $CAPTAINTAG } @{$geneSets}));
+	my (@metaeukJobs, %expectedSearches);
+	foreach my $geneSet (@orderedSets) {
+		my ($tag, $profile, $proteins) = @{$geneSet};
+		foreach my $ome (nsort keys %{$ome2assembly}) {
+			my ($outbase, $tempdir) = ("geneFinder/$tag/metaeukData/$ome", "geneFinder/$tag/temp/$ome");
+			$expectedSearches{"$outbase.fas"} = 1;
+			next if (-f "$outbase.fas");
+			push @metaeukJobs, [$tag, $ome, $proteins, $outbase, $tempdir];
+		}
+	}
+	if (scalar @metaeukJobs > 0) {
+		my $stepBegin = Start_step('metaeuk', $progress, \%parameters, $PREFIX);
+
+		# one thread per search, unless there are more threads than searches
+		my $jobThreads = floor($THREADS / scalar(@metaeukJobs));
+		$jobThreads = 1 if ($jobThreads < 1);
+		my @jobs;
+		foreach my $job (@metaeukJobs) {
+			my ($tag, $ome, $proteins, $outbase, $tempdir) = @{$job};
+			remove_tree($tempdir) if (-d $tempdir);
+			# results are only moved to their final location when the search is complete, .fas last, so an interrupted search is never mistaken for a finished one
+			my $command = "mkdir -p geneFinder/$tag/metaeukData $tempdir && metaeuk easy-predict ".Quote($ome2assembly->{$ome})." ".Quote($proteins)." $tempdir/$ome $tempdir/tmp --local-tmp $tempdir/tmp --threads $jobThreads --remove-tmp-files 1 $control->{'annotate'}->{'metaeukopts'} > $outbase.metaeuk.log 2>&1 && mv $tempdir/$ome.gff $outbase.gff && mv $tempdir/$ome.fas $outbase.fas && rm -r $tempdir";
+			push @jobs, {'name' => "$tag.$ome", 'command' => $command, 'label' => "search for $tag genes in $ome", 'log' => "$outbase.metaeuk.log"};
+		}
+		$datestring = localtime();
+		print "[$datestring] running metaeuk easy-predict for ".scalar(@{$geneSets})." gene sets in $omeCount genomes: ".scalar(@jobs)." searches, up to $THREADS at the same time..\n";
+		my ($failed) = Run_jobs('metaeuk', \@jobs, $THREADS);
+		Stop_run("metaeuk failed for: ".join(", ", @{$failed}).". Check the output above, and $OUTDIR/logs/metaeuk.log") if (scalar @{$failed} > 0);
+		foreach my $file (nsort keys %expectedSearches) {
+			Stop_run("the metaeuk step finished, but $OUTDIR/$file does not exist") if (! -f $file);
+		}
+		rmdir("geneFinder/$_->[0]/temp") foreach (@{$geneSets});
+		Finish_step('metaeuk', $progress, $stepBegin);
+	} else {
+		Skip_step('metaeuk');
+		# genomes or gene sets may have been removed since the last run
+		$progress->{'metaeuk'}->{'parameter'} = $parameters{'metaeuk'};
+		Write_progress($progress);
+	}
+
+	##################
+	#### PREPARE  ####
+	##################
+
+	my $consolidatedGFF = "$PREFIX.consolidated.gff";
+	my $gcFile = "$PREFIX.assemblies.gcContent_w1000.bed";
+	my $databasePath = "blastdb/$PREFIX.assemblies";
+	if (Is_finished('prepare', $progress)) {
+		Skip_step('prepare');
+	} else {
+		my $stepBegin = Start_step('prepare', $progress, \%parameters, $PREFIX);
+
+		# awk 1 adds a missing newline at the end of a file, so that no lines are merged
+		Run_command('prepare', "cut -f2 ome2gff.txt | xargs awk 1 > $PREFIX.gff3") if (defined $opts{'gff'});
+		Run_command('prepare', "mkdir -p blastdb && cut -f2 ome2assembly.txt | xargs awk 1 > $databasePath.fna");
+		Run_command('prepare', "makeblastdb -in $databasePath.fna -out $databasePath -parse_seqids -dbtype nucl");
+		Run_command('prepare', "\$STARFISHDIR/aux/seq-gc.sh -Nbw 1000 $databasePath.fna > $gcFile");
+		Run_command('prepare', "rm -f $databasePath.fna $databasePath.fna.fai .$PREFIX.assemblies.len .$PREFIX.assemblies-gc.bed");
+
+		Check_files('prepare', $gcFile);
+		Check_files('prepare', "$PREFIX.gff3") if (defined $opts{'gff'});
+		if (! -f "$databasePath.ndb" && ! -f "$databasePath.nin" && ! -f "$databasePath.00.nin") {
+			Stop_run("the prepare step finished, but there is no BLAST database at $OUTDIR/$databasePath");
+		}
+		Finish_step('prepare', $progress, $stepBegin);
+	}
+
+	###################
+	#### ANNOTATE  ####
+	###################
+
+	my $tagFile = "geneFinder/$PREFIX.geneTags.ids";
+	my $captainBase = "geneFinder/$CAPTAINTAG/${PREFIX}_$CAPTAINTAG";
+	if (Is_finished('annotate', $progress)) {
+		Skip_step('annotate');
+	} else {
+		my $stepBegin = Start_step('annotate', $progress, \%parameters, $PREFIX);
+		my $annotateOpts = Switch_string('annotate', $control, $switches, {'metaeukopts' => 1}); # metaeuk is not executed by this step
+
+		# gene sets are annotated in the order they are listed: each one is compared with all existing genes plus the
+		# genes from the sets before it, so that a gene found with multiple sets has one name and is present only once
+		my ($currentGFF, $currentTable) = (undef, undef);
+		($currentGFF, $currentTable) = ("$PREFIX.gff3", "ome2gff.txt") if (defined $opts{'gff'});
+		my (@idFiles, @tempFiles);
+		foreach my $geneSet (@{$geneSets}) {
+			my ($tag, $profile, $proteins) = @{$geneSet};
+
+			# remove searches of genomes that are not part of this run anymore, because starfish annotate combines all files in this folder
+			foreach my $file (glob("geneFinder/$tag/metaeukData/*.fas")) {
+				if (not exists $expectedSearches{$file}) {
+					(my $gffFile = $file) =~ s/\.fas$/.gff/;
+					unlink($file, $gffFile);
+				}
+			}
+			if (scalar(grep { -s $_ } glob("geneFinder/$tag/metaeukData/*.fas")) == 0) {
+				$datestring = localtime();
+				print "[$datestring] found no $tag genes in any genome\n";
+				next;
+			}
+
+			my $outbase = "geneFinder/$tag/${PREFIX}_$tag";
+			my $tableOpts = (defined $currentTable) ? " -g $currentTable" : "";
+			Run_command('annotate', "starfish annotate -T $THREADS -x ${PREFIX}_$tag -a ome2assembly.txt$tableOpts -p ".Quote($profile)." -P ".Quote($proteins)." -i $tag -o geneFinder/$tag/ --noCheck$gffOpts$annotateOpts");
+
+			# .filt_intersect files are only printed if at least one new gene overlaps with an existing gene
+			my ($resultBase) = Annotate_result($outbase);
+			if (! -s "$resultBase.ids") {
+				$datestring = localtime();
+				print "[$datestring] found no $tag genes in any genome\n";
+				next;
+			}
+			Check_files('annotate', "$resultBase.gff", "$resultBase.fas");
+			Check_omes('annotate', "$resultBase.ids", $ome2assembly, $SEP);
+			push @idFiles, "$resultBase.ids";
+
+			if (defined $currentGFF) {
+				Run_command('annotate', "starfish consolidate -o geneFinder/$tag/ -g $currentGFF -G $resultBase.gff --noCheck$gffOpts");
+				Check_files('annotate', "$resultBase.consolidated.gff");
+				$currentGFF = "$resultBase.consolidated.gff";
+				push @tempFiles, $currentGFF;
+			} else {
+				# there are no existing genes to add the first gene set to
+				$currentGFF = "$resultBase.gff";
+			}
+			$currentTable = "geneFinder/$tag/ome2gff.txt";
+			Run_command('annotate', "printf '$PREFIX\\t%s\\n' $currentGFF > $currentTable");
+			push @tempFiles, $currentTable;
+		}
+
+		my ($captainResult) = Annotate_result($captainBase);
+		Nothing_found("found no $CAPTAINTAG genes, so there are no candidate captains", $progress) if (! -s "$captainResult.ids");
+
+		Run_command('annotate', "cp $currentGFF $consolidatedGFF && realpath $consolidatedGFF | awk '{print \"$PREFIX\\t\"\$0}' > ome2consolidatedGFF.txt");
+		# the gene set that is listed first names genes found with multiple gene sets
+		Run_command('annotate', "cat ".join(" ", @idFiles)." | awk -F'\\t' '!seen[\$1]++' > $tagFile");
+		Run_command('annotate', "rm -f ".join(" ", @tempFiles));
+
+		Check_files('annotate', $consolidatedGFF, $tagFile);
+		my ($missingGenes) = Genes_missing_from_gff($tagFile, $consolidatedGFF, $NAMEFIELD, $TARGETFEAT);
+		Stop_run("the annotate step finished, but these new genes are missing from $OUTDIR/$consolidatedGFF: ".Shorten_list($missingGenes)) if (scalar @{$missingGenes} > 0);
+
+		my ($tagCount) = Count_values($tagFile, 1);
+		$datestring = localtime();
+		print "[$datestring] genes found per gene set: ".join(", ", map { "$_->[0] ".((exists $tagCount->{$_->[0]}) ? $tagCount->{$_->[0]} : 0) } @{$geneSets})."\n";
+		Finish_step('annotate', $progress, $stepBegin);
+	}
+	($captainBase) = Annotate_result($captainBase);
+
+	#################
+	#### SKETCH  ####
+	#################
+
+	my $captainBed = "geneFinder/$PREFIX.$CAPTAINTAG.bed";
+	if (Is_finished('sketch', $progress)) {
+		Skip_step('sketch');
+	} else {
+		my $stepBegin = Start_step('sketch', $progress, \%parameters, $PREFIX);
+
+		# only tyrs are used here, because all other genes would end up in neighborhoods without a candidate captain
+		Run_command('sketch', "starfish sketch -q $captainBase.ids -g ome2consolidatedGFF.txt -x $PREFIX -o geneFinder/$gffOpts".Switch_string('sketch', $control, $switches));
+		Check_files('sketch', "geneFinder/$PREFIX.bed");
+		Run_command('sketch', "awk -F'\\t' '\$5 == \"$CAPTAINTAG\"' geneFinder/$PREFIX.bed > $captainBed");
+		Check_files('sketch', $captainBed);
+		Check_ids('sketch', "$captainBase.ids", 0, $captainBed, 3);
+		Finish_step('sketch', $progress, $stepBegin);
+	}
+
+	#################
+	#### INSERT  ####
+	#################
+
+	my $insertBase = "elementFinder/$PREFIX.insert";
+	if (Is_finished('insert', $progress)) {
+		Skip_step('insert');
+	} else {
+		my $stepBegin = Start_step('insert', $progress, \%parameters, $PREFIX);
+		my ($failCheck) = Run_command('insert', "starfish insert -T $THREADS -a ome2assembly.txt -d $databasePath -b $captainBed -i $CAPTAINTAG -x $PREFIX -o elementFinder/$sepOpts".Switch_string('insert', $control, $switches), 1);
+		if ($failCheck != 0) {
+			# starfish insert stops with an error status if it finds nothing, but that is a valid result
+			Nothing_found("found no element boundaries for any candidate captain", $progress) if (Log_contains('insert', qr/found 0 .*captains.*, exiting\.\./));
+			Stop_run("starfish insert failed, check $OUTDIR/logs/insert.log");
+		}
+		Check_files('insert', "$insertBase.bed", "$insertBase.stats");
+		Check_ids('insert', $captainBed, 3, "$insertBase.bed", 3);
+		Finish_step('insert', $progress, $stepBegin);
+	}
+
+	####################
+	#### SUMMARIZE  ####
+	####################
+
+	my $elementBase = "elementFinder/$PREFIX.elements";
+	if (Is_finished('summarize', $progress)) {
+		Skip_step('summarize');
+	} else {
+		my $stepBegin = Start_step('summarize', $progress, \%parameters, $PREFIX);
+		my $annOpts = (defined $annFile) ? " -A ".Quote($annFile) : "";
+		Run_command('summarize', "starfish summarize -a ome2assembly.txt -b $insertBase.bed -x $PREFIX -o elementFinder/ -S $insertBase.stats -g ome2consolidatedGFF.txt$annOpts -t $tagFile$gffOpts");
+		my ($elementCount) = Count_rows("$elementBase.feat");
+		Nothing_found("found no elements", $progress) if ($elementCount == 0);
+		Check_files('summarize', "$elementBase.bed", "$elementBase.feat", "$elementBase.fna", "$elementBase.named.stats");
+		my ($sequenceCount) = Count_sequences("$elementBase.fna");
+		Stop_run("the summarize step finished, but there are $elementCount elements in $OUTDIR/$elementBase.feat and $sequenceCount sequences in $OUTDIR/$elementBase.fna") if ($elementCount != $sequenceCount);
+		Check_ids('summarize', "$elementBase.feat", 2, $captainBed, 3);
+		Finish_step('summarize', $progress, $stepBegin);
+	}
+
+	#################
+	#### FAMILY  ####
+	#################
+
+	my $familyFile = "elementFinder/${PREFIX}_elements.family.txt";
+	if (Is_finished('family', $progress)) {
+		Skip_step('family');
+	} else {
+		my $stepBegin = Start_step('family', $progress, \%parameters, $PREFIX);
+		Run_command('family', "starfish family -T $THREADS -q $captainBase.fas -x ${PREFIX}_$CAPTAINTAG -o elementFinder/".Switch_string('family', $control, $switches));
+		Check_files('family', "elementFinder/${PREFIX}_$CAPTAINTAG.family.txt");
+		Check_ids('family', "$captainBase.ids", 0, "elementFinder/${PREFIX}_$CAPTAINTAG.family.txt", 0);
+
+		# replace captain IDs with element IDs
+		Run_command('family', "awk -F'\\t' '\$5 == \"cap\"' $elementBase.bed | cut -f4,7 > elementFinder/$PREFIX.cap2ship.txt");
+		Run_command('family', "\$STARFISHDIR/aux/searchReplace.pl --strict -i elementFinder/${PREFIX}_$CAPTAINTAG.family.txt -r elementFinder/$PREFIX.cap2ship.txt > $familyFile");
+		Check_ids('family', "$elementBase.feat", 1, $familyFile, 0);
+		Finish_step('family', $progress, $stepBegin);
+	}
+
+	##################################
+	#### SUBFAMILY AND CARGOTYPE  ####
+	##################################
+
+	# these steps stop with an error status if no element can be compared, e.g., because none have a family
+	# the elements themselves are still valid, so skip everything that needs their classification and continue with the figures
+	my $CLASSIFIED = 1;
+	my $subfamilyBase = "elementFinder/$PREFIX.subfamily.$control->{'subfamily'}->{'region'}";
+	my $subfamilyFile = "$subfamilyBase.".Group_tag($control->{'subfamily'}).".tsv";
+	if (Is_finished('subfamily', $progress)) {
+		Skip_step('subfamily');
+	} else {
+		my $stepBegin = Start_step('subfamily', $progress, \%parameters, $PREFIX);
+		my ($failCheck) = Run_command('subfamily', "starfish subfamily -T $THREADS -b $elementBase.bed -a ome2assembly.txt -f $familyFile -x $PREFIX -o elementFinder/".Switch_string('subfamily', $control, $switches), 1);
+		if ($failCheck != 0) {
+			Stop_run("starfish subfamily failed, check $OUTDIR/logs/subfamily.log") if (! Log_contains('subfamily', qr/there is nothing to compare/));
+			Print_warning("no elements could be compared by starfish subfamily, so they are not grouped into subfamilies or cargotypes, and no regions will be found");
+			$CLASSIFIED = 0;
+		} else {
+			Check_files('subfamily', $subfamilyFile, "$subfamilyBase.elements.tsv");
+			Check_ids('subfamily', "$elementBase.feat", 1, $subfamilyFile, 0);
+			Finish_step('subfamily', $progress, $stepBegin);
+		}
+	}
+
+	my $cargotypeFile = "elementFinder/$PREFIX.cargotype.".Group_tag($control->{'cargotype'}).".tsv";
+	if ($CLASSIFIED == 1 && Is_finished('cargotype', $progress)) {
+		Skip_step('cargotype');
+	} elsif ($CLASSIFIED == 1) {
+		my $stepBegin = Start_step('cargotype', $progress, \%parameters, $PREFIX);
+		my $repeatOpts = (defined $opts{'repeats'}) ? " -r ome2repeats.txt" : "";
+		my ($failCheck) = Run_command('cargotype', "starfish cargotype -T $THREADS -b $elementBase.bed -a ome2assembly.txt -g $subfamilyFile$repeatOpts -x $PREFIX -o elementFinder/".Switch_string('cargotype', $control, $switches), 1);
+		if ($failCheck != 0) {
+			Stop_run("starfish cargotype failed, check $OUTDIR/logs/cargotype.log") if (! Log_contains('cargotype', qr/there is nothing to compare/));
+			Print_warning("no elements could be compared by starfish cargotype, so they are not grouped into cargotypes, and no regions will be found");
+			$CLASSIFIED = 0;
+		} else {
+			Check_files('cargotype', $cargotypeFile, "elementFinder/$PREFIX.cargotype.elements.tsv");
+			Check_ids('cargotype', "$elementBase.feat", 1, $cargotypeFile, 0);
+
+			# add family and family-subfamily-cargotype to the element metadata
+			my $header = join("\\t", "#elementID", "familyID", "famSubfamCargotypeID", "contigID", "captainID", "elementBegin", "elementEnd", "elementLength", "strand", "boundaryType", "emptySiteID", "emptyContig", "emptyBegin", "emptyEnd", "emptySeq", "upDR", "downDR", "DRedit", "upTIR", "downTIR", "TIRedit", "nestedInside", "containNested");
+			Run_command('cargotype', "printf '$header\\n' > $elementBase.ann.feat");
+			Run_command('cargotype', "join -t\$'\\t' -1 1 -2 2 <(grep -v '^#' $cargotypeFile | sort -t\$'\\t' -k1,1) <(grep -v '^#' $elementBase.feat | sort -t\$'\\t' -k2,2) | join -t\$'\\t' -1 1 -2 1 <(grep -v '^#' $familyFile | cut -f1,2 | sort -t\$'\\t' -k1,1) - >> $elementBase.ann.feat");
+			Check_ids('cargotype', "$elementBase.feat", 1, "$elementBase.ann.feat", 0);
+			Finish_step('cargotype', $progress, $stepBegin);
+		}
+	}
+
+	######################
+	#### DEREPLICATE  ####
+	######################
+
+	# modify output names in the same way as starfish dereplicate
+	my $dereplicateOpts = $control->{'dereplicate'};
+	my $regionBase = "regionFinder/$PREFIX";
+	$regionBase .= ".maxfrag" if ($dereplicateOpts->{'maxfrag'} eq 'yes');
+	$regionBase .= ".rev" if ($dereplicateOpts->{'reverse'} eq 'yes');
+	$regionBase .= ".restrict" if ($dereplicateOpts->{'restrict'} eq 'yes');
+	$regionBase .= ".fog$dereplicateOpts->{'flanking'}.d$dereplicateOpts->{'distance'}.m$dereplicateOpts->{'mismatching'}";
+	my $regionCount = 0;
+	if ($FINDREGIONS == 0 || $CLASSIFIED == 0) {
+		$datestring = localtime();
+		print "\n[$datestring] skipping step dereplicate, see the warnings above\n";
+	} else {
+		if (Is_finished('dereplicate', $progress)) {
+			Skip_step('dereplicate');
+		} else {
+			my $stepBegin = Start_step('dereplicate', $progress, \%parameters, $PREFIX);
+			Run_command('dereplicate', "mkdir -p regionFinder");
+
+			# keep low copy number orthogroups missing from few genomes
+			my $absent = $control->{'filterOG'}->{'absent'};
+			if ($absent =~ m/^n-(\d+)$/) {
+				$absent = $orthologOmeCount - $1;
+				$absent = 0 if ($absent < 0);
+				$datestring = localtime();
+				print "[$datestring] there are $orthologOmeCount genomes in --orthologs, so orthogroups missing from more than $absent genomes will be removed ($control->{'filterOG'}->{'absent'})\n";
+			}
+			my $copies = $control->{'filterOG'}->{'copies'};
+			Run_command('dereplicate', "\$STARFISHDIR/aux/filterOG.pl -O ".Quote($orthologFile)." -a $absent -c $copies -o regionFinder/$sepOpts");
+			my ($orthologPrefix) = fileparse($orthologFile, (".mcl", ".txt"));
+			my $filteredFile = "regionFinder/$orthologPrefix.a$absent.c$copies.txt";
+			Stop_run("no orthogroups are left after filtering with absent = $absent and copies = $copies. Change these values in the [filterOG] section of --control") if (! -s $filteredFile);
+
+			# tyrs not found in any element
+			my $unaffiliatedFile = "regionFinder/$PREFIX.unaffiliated_${CAPTAINTAG}s.bed";
+			Run_command('dereplicate', "awk -F'\\t' 'FILENAME == ARGV[1] {found[\$4] = 1; next} !(\$4 in found)' $elementBase.bed $captainBed > $unaffiliatedFile");
+
+			my $repeatOpts = (defined $opts{'repeats'}) ? " --repeats ome2repeats.txt" : "";
+			Run_command('dereplicate', "starfish dereplicate -e $cargotypeFile -t $unaffiliatedFile -F $elementBase.feat -S $elementBase.named.stats -O ".Quote($filteredFile)." -g ome2gff.txt$repeatOpts -x $PREFIX -o regionFinder/$gffOpts".Switch_string('dereplicate', $control, $switches));
+			foreach my $file ("$regionBase.regions.txt", "$regionBase.dereplicated.txt", "$regionBase.region_genotype_jaccard.sim") {
+				Stop_run("the dereplicate step finished, but $OUTDIR/$file does not exist") if (! -f $file);
+			}
+
+			# count the number of regions each family-subfamily-cargotype is found in
+			Run_command('dereplicate', "awk '!/^#/' $regionBase.dereplicated.txt | cut -f2 | sort | uniq -c | sed -E 's/^ +//' | sort -k1,1nr > regionFinder/$PREFIX.famSubfamCargotype.region_counts.txt");
+			Print_warning("no elements could be placed in a region, because too few orthogroups were found next to them") if (Count_rows("$regionBase.dereplicated.txt") == 0);
+			Finish_step('dereplicate', $progress, $stepBegin);
+		}
+		my ($regionIDs) = Count_values("$regionBase.dereplicated.txt", 0);
+		$regionCount = scalar keys %{$regionIDs};
+	}
+
+	##################
+	#### FIGURES  ####
+	##################
+
+	# a figure that can't be drawn does not stop the run, because nothing else depends on it
+	my @failedFigures;
+
+	# each element against its reference empty site. starfish pair-viz uses a single thread, so execute one per element
+	if ($control->{'pair-viz'}->{'run'} eq 'yes') {
+		if (Is_finished('pair-viz', $progress)) {
+			Skip_step('pair-viz');
+		} else {
+			my $stepBegin = Start_step('pair-viz', $progress, \%parameters, $PREFIX);
+			Run_command('pair-viz', "mkdir -p pairViz");
+			my $vizOpts = Switch_string('pair-viz', $control, $switches);
+			my ($element2site) = Parse_reference_sites("$elementBase.named.stats");
+			my @jobs;
+			foreach my $elementID (nsort keys %{$element2site}) {
+				my ($elementContigID, $emptyContigID) = @{$element2site->{$elementID}};
+				my $outbase = "pairViz/${elementID}_vs_$emptyContigID";
+				next if (exists $progress->{'pair-viz'}->{'job'}->{$outbase} && -s "$outbase.png");
+				unlink(grep { index($_, "$outbase.") == 0 } glob("pairViz/*")); # starfish pair-viz reuses files of an interrupted run
+				# only provide the two genomes needed, because starfish pair-viz loads all assemblies into memory
+				my ($elementOme) = split(/\Q$SEP\E/, $elementContigID);
+				my ($emptyOme) = split(/\Q$SEP\E/, $emptyContigID);
+				my $command = "awk -F'\\t' '\$1 == \"$elementOme\" || \$1 == \"$emptyOme\"' ome2assembly.txt > $outbase.ome2assembly.txt && awk -F'\\t' 'index(\",\"\$7\",\", \",$elementID,\")' $elementBase.bed > $outbase.elements.bed && starfish pair-viz -m pairwise -t empty -A nucmer -a $outbase.ome2assembly.txt -b $outbase.elements.bed -S $elementBase.named.stats --que $elementID --sub $emptyContigID -o pairViz/$vizOpts && rm $outbase.ome2assembly.txt $outbase.elements.bed";
+				# starfish pair-viz names a temporary file after the empty contig, so never draw two elements with the same empty contig at the same time
+				push @jobs, {'name' => "${elementID}_vs_$emptyContigID", 'command' => $command, 'label' => "figure of $elementID and its insertion site", 'lock' => $emptyContigID, 'figure' => $outbase};
+			}
+			my ($failed) = Run_jobs('pair-viz', \@jobs, $THREADS, $progress);
+			if (scalar @{$failed} > 0) {
+				push @failedFigures, @{$failed};
+			} else {
+				Finish_step('pair-viz', $progress, $stepBegin);
+			}
+		}
+	}
+
+	if ($control->{'genome-viz'}->{'run'} eq 'yes') {
+		if (Is_finished('genome-viz', $progress)) {
+			Skip_step('genome-viz');
+		} else {
+			my $stepBegin = Start_step('genome-viz', $progress, \%parameters, $PREFIX);
+			Run_command('genome-viz', "mkdir -p genomeViz");
+			my $vizOpts = Switch_string('genome-viz', $control, $switches);
+			my ($omesToDraw) = Parse_omes_with_features("$elementBase.named.stats", $SEP);
+			my @jobs;
+			foreach my $ome (nsort keys %{$omesToDraw}) {
+				my $outbase = "genomeViz/$ome";
+				next if (exists $progress->{'genome-viz'}->{'job'}->{$outbase} && -s "$outbase.png");
+				unlink("$outbase.png");
+				my $command = "awk -F'\\t' '\$1 == \"$ome\"' ome2assembly.txt > $outbase.ome2assembly.txt && starfish genome-viz -m single -q ".Quote($ome)." -a $outbase.ome2assembly.txt -b $elementBase.bed -S $elementBase.named.stats -o genomeViz/$sepOpts$vizOpts && rm $outbase.ome2assembly.txt";
+				push @jobs, {'name' => $ome, 'command' => $command, 'label' => "figure of $ome", 'figure' => $outbase};
+			}
+			my ($failed) = Run_jobs('genome-viz', \@jobs, $THREADS, $progress);
+			if (scalar @{$failed} > 0) {
+				push @failedFigures, @{$failed};
+			} else {
+				Finish_step('genome-viz', $progress, $stepBegin);
+			}
+		}
+	}
+
+	if ($control->{'locus-viz'}->{'run'} eq 'yes' && $regionCount > 0) {
+		if (Is_finished('locus-viz', $progress)) {
+			Skip_step('locus-viz');
+		} else {
+			my $stepBegin = Start_step('locus-viz', $progress, \%parameters, $PREFIX);
+			Run_command('locus-viz', "mkdir -p locusViz");
+			my ($failCheck) = Run_command('locus-viz', "starfish locus-viz -T $THREADS -m region -a ome2assembly.txt -b $elementBase.bed -x $PREFIX -o locusViz/ -r $regionBase.regions.txt -d $regionBase.dereplicated.txt -j $regionBase.region_genotype_jaccard.sim -g ome2consolidatedGFF.txt --tags $tagFile --gc $gcFile".(($gffOpts ne $sepOpts) ? substr($gffOpts, length($sepOpts)) : "").Switch_string('locus-viz', $control, $switches), 1);
+			# starfish locus-viz does not report figures that gggenomes could not draw, but it always prints an R script for them
+			my @scripts = glob("locusViz/*.R");
+			my @missing = grep { ! -s $_ } map { (my $png = $_) =~ s/\.R$/.png/; $png } @scripts;
+			push @missing, "all regions" if (scalar @scripts == 0);
+			if ($failCheck != 0 || scalar @missing > 0) {
+				push @failedFigures, "locus-viz (".join(", ", @missing).")";
+			} else {
+				Finish_step('locus-viz', $progress, $stepBegin);
+			}
+		}
+	}
+
+	#################
+	#### REPORT  ####
+	#################
+
+	Print_report($elementBase, $CLASSIFIED, $regionCount);
+	if (scalar @failedFigures > 0) {
+		Stop_run("all results are complete, but these figures could not be drawn: ".join(", ", @failedFigures).". Check the files in $OUTDIR/logs/. Repeat the same command to try again");
+	}
+	$datestring = localtime();
+	print "[$datestring] done\n";
+
+}
+
+###############################################
+#### SUBROUTINES FOR PARSING CONTROL FILES ####
+###############################################
+
+sub Parse_switches {
+	# read the type, default and description of each switch from the usage message of its command
+	my ($starfishDIR) = @_;
+	my %switches;
+	foreach my $sectionInfo (@SECTIONS) {
+		my ($section, @names) = @{$sectionInfo};
+		my $script = ($section eq 'filterOG') ? "$starfishDIR/aux/filterOG.pl" : "$starfishDIR/main/$section";
+		open(my $IN, '-|', $^X, '-e', 'open(STDERR, ">&", \*STDOUT); exec(@ARGV)', $^X, "-I", "$starfishDIR/lib", $script, "-h") or Stop_run("could not read the usage message of $script");
+		my (%usageText, %types, $current);
+		while (my $line = <$IN>) {
+			chomp $line;
+			last if ($line =~ m/^details:/);
+			if ($line =~ m/^(?:-\w, )?--(\w+)\s+(?:(INT|FLT|STR|FILE|DIR|PATH|HEX|I-I)(?:\s+|$))?(.*)$/) {
+				$current = $1;
+				$types{$current} = (defined $2) ? $2 : 'FLAG';
+				$usageText{$current} = $3;
+			} elsif (defined $current && $line =~ m/^\s+(\S.*)$/) {
+				$usageText{$current} .= " $1";
+			} else {
+				$current = undef;
+			}
+		}
+		close($IN);
+
+		foreach my $name (@names) {
+			if ($name eq 'run') {
+				@{$switches{$section}{$name}} = ('FLAG', undef, $LAUNCHDESCRIPTIONS{$section}{$name});
+				next;
+			}
+			Stop_run("could not find a description of --$name in the usage message of $script") if (not exists $usageText{$name});
+			my $description = $usageText{$name};
+			$description =~ s/\s+/ /g;
+			my $default = ($types{$name} eq 'FLAG') ? 'no' : undef;
+			if ($description =~ s/\s*\(([^()]*?);?\s*default: ([^;()]+);?\s*([^()]*)\)//) {
+				my ($before, $value, $after) = ($1, $2, $3);
+				$value =~ s/^'(.*)'$/$1/;
+				$default = $value;
+				foreach my $note ($before, $after) { # other remarks inside the same brackets
+					$description .= " ($note)" if ($note ne '');
+				}
+			}
+			$description = $LAUNCHDESCRIPTIONS{$section}{$name} if (exists $LAUNCHDESCRIPTIONS{$section}{$name});
+			$description =~ s/\s+$//;
+			@{$switches{$section}{$name}} = ($types{$name}, $default, $description);
+		}
+	}
+	return(\%switches);
+}
+
+sub Default_control {
+	my ($switches) = @_;
+	my %control;
+	foreach my $section (keys %{$switches}) {
+		foreach my $name (keys %{$switches->{$section}}) {
+			my $value = $switches->{$section}->{$name}->[1];
+			$value = $LAUNCHDEFAULTS{$section}{$name} if (exists $LAUNCHDEFAULTS{$section}{$name});
+			Stop_run("could not find the default value of $name in section [$section]") if (not defined $value);
+			$control{$section}{$name} = $value;
+		}
+	}
+	return(\%control, \@GENESETS);
+}
+
+sub Format_control {
+	# print a control file, where each switch is followed by its description
+	my ($control, $geneSets, $switches) = @_;
+	my $COLUMN = 34; # where comments start
+	my $output = "# control file for starfish launch
+# each section lists the switches of one starfish command and their values. switches
+# that are left out of this file keep their default value, which is the one printed
+# by starfish launch --template. switches that are on or off are set to yes or no.
+# everything after a # is ignored.
+
+[genes]
+# the gene sets to annotate, one per line: tag, profile HMM, protein sequences.
+# remove a line to skip a gene set, or add a line to annotate your own. paths that
+# start with db/ are in the starfish directory. only tyr genes are used to find
+# captains and elements, so tyr can't be removed. all other genes are labels in the
+# output. a gene found with multiple sets is labelled with the one listed first.
+";
+	my ($tagWidth, $profileWidth) = (4, 4);
+	foreach my $geneSet (@{$geneSets}) {
+		$tagWidth = length($geneSet->[0]) if (length($geneSet->[0]) > $tagWidth);
+		$profileWidth = length($geneSet->[1]) if (length($geneSet->[1]) > $profileWidth);
+	}
+	foreach my $geneSet (@{$geneSets}) {
+		$output .= sprintf("%-${tagWidth}s  %-${profileWidth}s  %s\n", @{$geneSet});
+	}
+
+	foreach my $sectionInfo (@SECTIONS) {
+		my ($section, @names) = @{$sectionInfo};
+		$output .= "\n[$section]\n";
+		$output .= "# these options are passed to aux/filterOG.pl, to select the orthogroups used by dereplicate\n" if ($section eq 'filterOG');
+		foreach my $name (@names) {
+			my ($type, $default, $description) = @{$switches->{$section}->{$name}};
+			my $line = "$name = $control->{$section}->{$name}";
+			local $Text::Wrap::columns = 61;
+			local $Text::Wrap::huge = 'overflow';
+			my @comments = split/\n/, wrap("", "", $description);
+			if (length($line) < $COLUMN) {
+				# the first line of the comment is on the same line as the switch
+				$output .= sprintf("%-${COLUMN}s", $line)."# ".shift(@comments)."\n";
+				$output .= (" " x $COLUMN)."# $_\n" foreach (@comments);
+			} else {
+				# values that are too long have their comment on the lines above
+				$output .= "# $_\n" foreach (@comments);
+				$output .= "$line\n";
+			}
+		}
+	}
+	return($output);
+}
+
+sub Parse_control_file {
+	my ($controlFile, $control, $geneSets, $switches) = @_;
+	my (@errors, @newSets, %seenSections, %seenSwitches, %seenTags, $section, $geneSection);
+	open(my $IN, '<', $controlFile) or usage("\nError: could not open the file provided to --control for reading\n");
+	while (my $line = <$IN>) {
+		$line =~ s/[\r\n]+$//;
+		$line =~ s/(^|\s)#.*$//; # remove comments
+		$line =~ s/^\s+|\s+$//g;
+		next if ($line eq '');
+		my $where = "line $.";
+
+		if ($line =~ m/^\[\s*(.+?)\s*\]$/) {
+			$section = $1;
+			if ($section ne 'genes' && not exists $switches->{$section}) {
+				push @errors, "$where: there is no section [$section]. The sections are ".join(", ", "[genes]", map { "[$_->[0]]" } @SECTIONS);
+				$section = ''; # everything in this section will be skipped
+			} elsif (exists $seenSections{$section}) {
+				push @errors, "$where: section [$section] is present more than once";
+			}
+			$seenSections{$section} = 1;
+			$geneSection = 1 if ($section eq 'genes');
+
+		} elsif (not defined $section) {
+			push @errors, "$where: '$line' is not in a section";
+
+		} elsif ($section eq 'genes') {
+			my @columns = split/\s+/, $line;
+			if (scalar @columns != 3) {
+				push @errors, "$where: expected a tag, a profile HMM and a file with protein sequences, but found '$line'";
+			} elsif ($columns[0] !~ m/^[A-Za-z0-9]+$/) {
+				push @errors, "$where: the tag '$columns[0]' can only contain letters and numbers";
+			} elsif (exists $seenTags{$columns[0]}) {
+				push @errors, "$where: the tag '$columns[0]' is present more than once";
+			} else {
+				$seenTags{$columns[0]} = 1;
+				push @newSets, \@columns;
+			}
+
+		} elsif ($section ne '') {
+			if ($line !~ m/^(\S+?)\s*=\s*(.*)$/) {
+				push @errors, "$where: expected <switch> = <value>, but found '$line'";
+				next;
+			}
+			my ($name, $value) = ($1, $2);
+			$name =~ s/^--//;
+			if (not exists $switches->{$section}->{$name}) {
+				my ($sectionInfo) = grep { $_->[0] eq $section } @SECTIONS;
+				my ($null, @names) = @{$sectionInfo};
+				push @errors, "$where: there is no switch '$name' in section [$section]. The switches are ".join(", ", @names);
+			} elsif (exists $seenSwitches{$section}{$name}) {
+				push @errors, "$where: $name is present more than once in section [$section]";
+			} else {
+				$seenSwitches{$section}{$name} = 1;
+				my ($error, $checkedValue) = Check_value($section, $name, $value, $switches->{$section}->{$name}->[0]);
+				if (defined $error) {
+					push @errors, "$where: $name in section [$section] $error, but is '$value'";
+				} else {
+					$control->{$section}->{$name} = $checkedValue;
+				}
+			}
+		}
+	}
+	if (defined $geneSection) {
+		push @errors, "section [genes] has no $CAPTAINTAG gene set, which is needed to find captains" if (not exists $seenTags{$CAPTAINTAG});
+		$geneSets = \@newSets;
+	}
+	push @errors, "flanking in section [sketch] can't be larger than merge" if ($control->{'sketch'}->{'flanking'} > $control->{'sketch'}->{'merge'});
+	if ($control->{'cargotype'}->{'nohap'} eq 'yes' && (exists $seenSwitches{'cargotype'}{'happid'} || exists $seenSwitches{'cargotype'}{'hapcov'})) {
+		# the template lists all three, so only complain if the values were changed
+		my $defaults = $switches->{'cargotype'};
+		if ($control->{'cargotype'}->{'happid'} ne $defaults->{'happid'}->[1] || $control->{'cargotype'}->{'hapcov'} ne $defaults->{'hapcov'}->[1]) {
+			push @errors, "nohap in section [cargotype] can't be combined with other values for happid or hapcov";
+		}
+	}
+	if (scalar @errors > 0) {
+		usage("\nError: could not read the control file $controlFile:\n".join("\n", @errors)."\nprint a control file with all switches with starfish launch --template\n");
+	}
+	return($control, $geneSets);
+}
+
+sub Check_value {
+	# make sure that values have the expected type, so that commands don't fail hours into the run
+	my ($section, $name, $value, $type) = @_;
+	return("needs a value") if ($value eq '');
+	if ($section eq 'filterOG' && $name eq 'absent') {
+		$value =~ s/\s+//g;
+		return("must be a number, or n-<number>") if ($value !~ m/^(n-)?\d+$/);
+	} elsif ($type eq 'FLAG') {
+		$value = lc($value);
+		return("must be yes or no") if ($value !~ m/^(yes|no)$/);
+	} elsif ($type eq 'INT') {
+		return("must be a positive integer or 0") if ($value !~ m/^\d+$/);
+	} elsif ($type eq 'FLT') {
+		return("must be a number") if ($value !~ m/^(\d+\.?\d*|\.\d+)$/);
+		$value = $value + 0; # starfish group prints this number in the names of its output files
+		$value = "$value.0" if ($section eq 'dereplicate' && $value !~ m/\./); # these must contain a decimal point
+	} elsif ($type eq 'I-I') {
+		return("must be a range, e.g., 0-5000") if ($value !~ m/^(\d+)-(\d+)$/);
+		return("must be a range that goes from low to high") if ($1 > $2);
+	} elsif ($type eq 'HEX') {
+		return("must be a 6 character hexcode without leading #") if ($value !~ m/^[0-9A-Fa-f]{6}$/);
+	}
+	if ($name eq 'idtag') {
+		return("can only contain letters and numbers") if ($value !~ m/^[A-Za-z0-9]+$/);
+	}
+	if (exists $CHOICES{$name}) {
+		return("must be either ".join(" or ", @{$CHOICES{$name}})) if (not grep { $_ eq $value } @{$CHOICES{$name}});
+	}
+	my ($min, $max);
+	($min, $max) = @{$RANGES{$name}} if (exists $RANGES{$name});
+	($min, $max) = (0.000001, 1) if ($name eq 'support' && $type eq 'FLT'); # this is a number of bootstraps for starfish family
+	if (defined $min && ($value < $min || $value > $max)) {
+		my $minText = ($min == int($min)) ? "at least $min" : "greater than ".int($min);
+		return("must be $minText and at most $max");
+	}
+	return(undef, $value);
+}
+
+sub Resolve_gene_sets {
+	my ($geneSets, $starfishDIR) = @_;
+	my @resolved;
+	foreach my $geneSet (@{$geneSets}) {
+		my ($tag, @files) = @{$geneSet};
+		foreach my $file (@files) {
+			$file = ($file =~ m/^db\//) ? "$starfishDIR/$file" : File::Spec->rel2abs($file);
+			usage("\nError: the file $file of gene set $tag does not exist\n") if (! -f $file);
+		}
+		push @resolved, [$tag, @files];
+	}
+	return(\@resolved);
+}
+
+sub Switch_string {
+	# return all switches of a command that are not set to its own default value
+	my ($section, $control, $switches, $skip) = @_;
+	my $string = "";
+	my ($sectionInfo) = grep { $_->[0] eq $section } @SECTIONS;
+	my ($null, @names) = @{$sectionInfo};
+	foreach my $name (@names) {
+		next if ($name eq 'run' || exists $skip->{$name});
+		my ($type, $default) = @{$switches->{$section}->{$name}};
+		my $value = $control->{$section}->{$name};
+		if ($type eq 'FLAG') {
+			$string .= " --$name" if ($value eq 'yes');
+		} elsif ((not defined $default) || $value ne $default) {
+			$string .= " --$name ".Quote($value);
+		}
+	}
+	return($string);
+}
+
+sub Group_tag {
+	# the same tag that starfish group adds to the names of its output files
+	my ($groupOpts) = @_;
+	return("S$groupOpts->{'support'}") if ($groupOpts->{'method'} eq 'average');
+	return("I$groupOpts->{'infl'}");
+}
+
+########################################
+#### SUBROUTINES FOR CHECKING INPUT ####
+########################################
+
+sub Parse_ome_table {
+	# returns absolute paths, because all commands are executed from inside the output directory
+	my ($tableFile, $switch, $ome2assembly) = @_;
+	my (%ome2file, @ignored);
+	open(my $IN, '<', $tableFile) or usage("\nError: could not open the file provided to $switch for reading\n");
+	while (my $line = <$IN>) {
+		$line =~ s/[\r\n]+$//;
+		next if ($line =~ m/^#/ || $line =~ m/^\s*$/);
+		my ($ome, $file) = split/\t/, $line;
+		usage("\nError: expected 2 tab-separated columns in the file provided to $switch, but found this line:\n$line\n") if (not defined $file);
+		usage("\nError: the genomeID '$ome' in the file provided to $switch can only contain letters, numbers, '.' and '-'\n") if ($ome !~ m/^[\w.\-]+$/);
+		usage("\nError: the genomeID $ome is present more than once in the file provided to $switch\n") if (exists $ome2file{$ome});
+		if (defined $ome2assembly && not exists $ome2assembly->{$ome}) {
+			push @ignored, $ome;
+			next;
+		}
+		usage("\nError: the file $file in the file provided to $switch does not exist\n") if (! -f $file);
+		usage("\nError: the file $file in the file provided to $switch is empty\n") if (-z $file);
+		usage("\nError: the file $file in the file provided to $switch is compressed, please decompress it first\n") if ($file =~ m/\.(gz|bz2|xz|zip)$/);
+		$file = File::Spec->rel2abs($file);
+		usage("\nError: the path $file in the file provided to $switch contains a space or quote, which can't be read by all commands\n") if ($file =~ m/[\s'"]/);
+		$ome2file{$ome} = $file;
+	}
+	usage("\nError: none of the genomes in the file provided to $switch are in the file provided to --assembly\n") if (scalar keys %ome2file == 0 && scalar @ignored > 0);
+	usage("\nError: the file provided to $switch is empty\n") if (scalar keys %ome2file == 0);
+	Print_warning("ignoring ".scalar(@ignored)." genomes in $switch that are not in --assembly: ".Shorten_list(\@ignored)) if (scalar @ignored > 0);
+	return(\%ome2file);
+}
+
+sub Check_assemblies {
+	# all commands find out which genome a sequence is from by its name
+	my ($ome2assembly, $SEP, $parameters) = @_;
+	my (%contigs);
+	foreach my $ome (nsort keys %{$ome2assembly}) {
+		open(my $IN, '<', $ome2assembly->{$ome}) or usage("\nError: could not open $ome2assembly->{$ome} for reading\n");
+		while (my $line = <$IN>) {
+			next if ($line !~ m/^>/);
+			my ($contigID) = $line =~ m/^>(\S+)/;
+			usage("\nError: found a sequence without a name in $ome2assembly->{$ome}\n") if (not defined $contigID);
+			my ($contigOme, $contigName) = split(/\Q$SEP\E/, $contigID);
+			if ($contigOme ne $ome || not defined $contigName) {
+				usage("\nError: the sequence $contigID in $ome2assembly->{$ome} should be named ${ome}${SEP}<contigID>. Assemblies can be reformatted with starfish format\n");
+			}
+			usage("\nError: the sequence name $contigID in $ome2assembly->{$ome} contains a '|', which is used by starfish to separate fields. Please remove it\n") if ($contigID =~ m/\|/);
+			usage("\nError: the sequence name $contigID in $ome2assembly->{$ome} is longer than 50 characters, which makeblastdb does not accept. Please shorten it\n") if (length($contigID) > 50);
+			usage("\nError: the sequence name $contigID is present more than once in $ome2assembly->{$ome}\n") if (exists $contigs{$contigID});
+			$contigs{$contigID} = 1;
+		}
+		close($IN);
+		my $md5 = File_md5($ome2assembly->{$ome});
+		$parameters->{'metaeuk'}->{"assembly of $ome"} = $md5;
+		$parameters->{'prepare'}->{"assembly of $ome"} = $md5;
+	}
+	return(\%contigs);
+}
+
+sub Check_gffs {
+	my ($ome2gff, $contigs, $SEP, $NAMEFIELD, $TARGETFEAT, $parameters) = @_;
+	my %genes; # only the first 500 genes of each genome, for comparing with the orthogroups
+	foreach my $ome (nsort keys %{$ome2gff}) {
+		my ($geneCount, $unnamedCount, $unknownCount) = (0,0,0);
+		open(my $IN, '<', $ome2gff->{$ome}) or usage("\nError: could not open $ome2gff->{$ome} for reading\n");
+		while (my $line = <$IN>) {
+			last if ($line =~ m/^##FASTA/);
+			next if ($line =~ m/^#/ || $line =~ m/^\s*$/);
+			chomp $line;
+			my ($contigID, $annotator, $featureType, $begin, $end, $NULL1, $strand, $NULL2, $info) = split("\t", $line);
+			usage("\nError: expected 9 tab-separated columns in $ome2gff->{$ome}, but found this line:\n$line\n") if (not defined $info);
+			next if ($featureType ne $TARGETFEAT);
+			my ($geneID) = "\t$info" =~ m/[;\t]$NAMEFIELD([^;]+)/;
+			if (not defined $geneID) {
+				$unnamedCount++;
+				next;
+			}
+			my ($geneOme, $geneName) = split(/\Q$SEP\E/, $geneID);
+			if ($geneOme ne $ome || not defined $geneName) {
+				usage("\nError: the gene $geneID in $ome2gff->{$ome} should be named ${ome}${SEP}<geneID>. GFFs can be reformatted with starfish format\n");
+			}
+			$geneCount++;
+			$unknownCount++ if (not exists $contigs->{$contigID});
+			$genes{$ome}{$geneID} = 1 if ($geneCount <= 500);
+		}
+		close($IN);
+		usage("\nError: could not find any $TARGETFEAT features with a name in the '$NAMEFIELD' field in $ome2gff->{$ome}. Change these with --targetFeat and --nameField\n") if ($geneCount == 0);
+		usage("\nError: none of the genes in $ome2gff->{$ome} are on a sequence in the assembly of $ome. Do the sequences have the same names in both files?\n") if ($unknownCount == $geneCount);
+		Print_warning("$unnamedCount $TARGETFEAT features in $ome2gff->{$ome} have no name in the '$NAMEFIELD' field and will be ignored") if ($unnamedCount > 0);
+		Print_warning("$unknownCount of $geneCount genes in $ome2gff->{$ome} are on a sequence that is not in the assembly of $ome") if ($unknownCount > 0);
+		$parameters->{'prepare'}->{"gff of $ome"} = File_md5($ome2gff->{$ome});
+	}
+	return(\%genes);
+}
+
+sub Parse_annotated_omes {
+	my ($annFile, $SEP) = @_;
+	my %omes;
+	open(my $IN, '<', $annFile) or usage("\nError: could not open the file provided to --ann for reading\n");
+	while (my $line = <$IN>) {
+		next if ($line =~ m/^#/ || $line =~ m/^\s*$/);
+		chomp $line;
+		my ($geneID, $field, $annotation) = split/\t/, $line;
+		usage("\nError: expected 3 tab-separated columns in the file provided to --ann, but found this line:\n$line\n") if (not defined $annotation);
+		my ($ome) = split(/\Q$SEP\E/, $geneID);
+		$omes{$ome} = 1;
+	}
+	return(\%omes);
+}
+
+sub Parse_ortholog_omes {
+	my ($orthologFile, $genes, $SEP) = @_;
+	my (%omes, %matches);
+	open(my $IN, '<', $orthologFile) or usage("\nError: could not open the file provided to --orthologs for reading\n");
+	while (my $line = <$IN>) {
+		next if ($line =~ m/^\s*$/);
+		chomp $line;
+		my ($groupID, @members) = split/\s+/, $line;
+		foreach my $member (@members) {
+			my ($ome, $geneName) = split(/\Q$SEP\E/, $member);
+			usage("\nError: the gene '$member' in the file provided to --orthologs should be named <genomeID>${SEP}<geneID>\n") if (not defined $geneName);
+			$omes{$ome} = 1;
+			$matches{$ome} = 1 if (exists $genes->{$ome} && exists $genes->{$ome}->{$member});
+		}
+	}
+	usage("\nError: could not find any genes in the file provided to --orthologs\n") if (scalar keys %omes == 0);
+	if (scalar keys %{$genes} > 0) {
+		usage("\nError: the genes in the file provided to --orthologs have different names than the genes in the files provided to --gff\n") if (scalar keys %matches == 0);
+		my @noMatches = grep { exists $omes{$_} && not exists $matches{$_} } nsort keys %{$genes};
+		Print_warning("the genes of these genomes seem to have different names in --orthologs and --gff: ".Shorten_list(\@noMatches)) if (scalar @noMatches > 0);
+	}
+	return(\%omes);
+}
+
+sub Warn_missing_omes {
+	my ($allOmes, $presentOmes, $message) = @_;
+	my @missing = grep { not exists $presentOmes->{$_} } nsort keys %{$allOmes};
+	Print_warning(scalar(@missing)." of ".scalar(keys %{$allOmes})." genomes $message: ".Shorten_list(\@missing)) if (scalar @missing > 0);
+}
+
+sub File_md5 {
+	my ($file) = @_;
+	open(my $IN, '<', $file) or usage("\nError: could not open $file for reading\n");
+	binmode($IN);
+	return(Digest::MD5->new->addfile($IN)->hexdigest);
+}
+
+sub Print_ome_table {
+	my ($ome2file, $outfile) = @_;
+	my ($OUT) = Open_FH($outfile);
+	print $OUT "$_\t$ome2file->{$_}\n" foreach (nsort keys %{$ome2file});
+}
+
+###################################################
+#### SUBROUTINES FOR KEEPING TRACK OF PROGRESS ####
+###################################################
+
+sub Read_progress {
+	my ($file) = @_;
+	my %progress;
+	return(\%progress) if (! -f $file);
+	open(my $IN, '<', $file) or Stop_run("could not open $file for reading");
+	while (my $line = <$IN>) {
+		next if ($line =~ m/^#/);
+		chomp $line;
+		my ($step, $type, $name, $value) = split(/\t/, $line, 4);
+		if ($type eq 'status') {
+			$progress{$step}{$type} = $value;
+		} else {
+			$progress{$step}{$type}{$name} = $value;
+		}
+	}
+	return(\%progress);
+}
+
+sub Write_progress {
+	# write to a temporary file first, so that an interrupted run never leaves an incomplete progress file
+	my ($progress) = @_;
+	my ($OUT) = Open_FH("$progressFile.tmp", "# used by starfish launch to continue this run, please do not edit\n");
+	foreach my $step ('launch', @STEPS) {
+		next if ((not exists $progress->{$step}) || not defined $progress->{$step}->{'status'});
+		print $OUT "$step\tstatus\t.\t$progress->{$step}->{'status'}\n";
+		foreach my $type ('parameter', 'job') {
+			foreach my $name (nsort keys %{$progress->{$step}->{$type}}) {
+				print $OUT "$step\t$type\t$name\t$progress->{$step}->{$type}->{$name}\n";
+			}
+		}
+	}
+	close($OUT) or Stop_run("could not write to $progressFile.tmp");
+	rename("$progressFile.tmp", $progressFile) or Stop_run("could not write to $progressFile");
+}
+
+sub Check_changed_parameters {
+	my ($progress, $parameters, $restart) = @_;
+	my ($firstStep, @changes);
+	foreach my $step (@STEPS) {
+		last if (defined $restart && $step eq $restart); # this step and all steps after it will be repeated anyways
+		next if (not defined $progress->{$step}->{'status'});
+		my ($old, $new) = ($progress->{$step}->{'parameter'}, $parameters->{$step});
+		my %names = map { $_ => 1 } (keys %{$old}, keys %{$new});
+		foreach my $name (nsort keys %names) {
+			# adding or removing genomes and gene sets has no influence on existing metaeuk searches
+			next if ($step eq 'metaeuk' && ((not exists $old->{$name}) || (not exists $new->{$name})));
+			my $oldValue = (exists $old->{$name}) ? $old->{$name} : 'not used';
+			my $newValue = (exists $new->{$name}) ? $new->{$name} : 'not used';
+			next if ($oldValue eq $newValue);
+			$firstStep = $step if (not defined $firstStep);
+			if ("$oldValue$newValue" =~ m/^[0-9a-f]{64}$/) { # no need to print the md5 sums of files
+				push @changes, "$step: $name has changed";
+			} elsif ($oldValue eq 'not used' || $newValue eq 'not used') {
+				push @changes, "$step: $name was ".(($oldValue eq 'not used') ? "added" : "removed");
+			} else {
+				push @changes, "$step: $name was $oldValue, and is now $newValue";
+			}
+		}
+	}
+	if (scalar @changes > 0) {
+		Stop_run("these parameters or input files are different from the previous run in this directory:\n".join("\n", @changes)."\nTo repeat the $firstStep step and all steps after it, add --restart $firstStep. To keep the existing results, use another --outdir");
+	}
+}
+
+sub Remove_steps {
+	my ($progress, $restart, $PREFIX) = @_;
+	my $remove = 0;
+	foreach my $step (@STEPS) {
+		$remove = 1 if ($step eq $restart);
+		next if ($remove == 0 || not exists $progress->{$step});
+		my $datestring = localtime();
+		print "[$datestring] removing previous output of the $step step..\n" if (defined $progress->{$step}->{'status'});
+		Remove_output($step, $PREFIX, 1);
+		delete $progress->{$step};
+	}
+}
+
+sub Remove_output {
+	# remove all output of a step. if the step was interrupted and can continue where it stopped, its output is only removed if $all is 1
+	my ($step, $PREFIX, $all) = @_;
+	my @patterns;
+	if ($step eq 'metaeuk' && $all == 1) {
+		@patterns = ("geneFinder/*/metaeukData", "geneFinder/*/temp");
+	} elsif ($step eq 'prepare') {
+		@patterns = ("blastdb/$PREFIX.assemblies*", "$PREFIX.gff3", "$PREFIX.assemblies.gcContent_w1000.bed");
+	} elsif ($step eq 'annotate') {
+		# keep the metaeuk searches
+		@patterns = ("geneFinder/*/${PREFIX}_*", "geneFinder/*/ome2gff.txt", "geneFinder/$PREFIX.geneTags.ids", "$PREFIX.consolidated.gff", "ome2consolidatedGFF.txt");
+	} elsif ($step eq 'sketch') {
+		@patterns = ("geneFinder/$PREFIX.bed", "geneFinder/$PREFIX.mat", "geneFinder/$PREFIX.$CAPTAINTAG.bed");
+	} elsif ($step eq 'insert' && $all == 1) {
+		@patterns = ("elementFinder/$PREFIX.insert*", "elementFinder/checkpoints", "elementFinder/mummerRef.*", "elementFinder/emptyDB.*");
+	} elsif ($step eq 'summarize') {
+		@patterns = ("elementFinder/$PREFIX.elements.*");
+	} elsif ($step eq 'family') {
+		@patterns = ("elementFinder/${PREFIX}_$CAPTAINTAG.*", "elementFinder/${PREFIX}_elements.family.txt", "elementFinder/$PREFIX.cap2ship.txt");
+	} elsif ($step eq 'subfamily') {
+		@patterns = ("elementFinder/$PREFIX.subfamily.*");
+	} elsif ($step eq 'cargotype') {
+		@patterns = ("elementFinder/$PREFIX.cargotype.*", "elementFinder/$PREFIX.elements.ann.feat");
+	} elsif ($step eq 'dereplicate') {
+		@patterns = ("regionFinder");
+	} elsif ($step eq 'pair-viz' && $all == 1) {
+		@patterns = ("pairViz");
+	} elsif ($step eq 'genome-viz' && $all == 1) {
+		@patterns = ("genomeViz");
+	} elsif ($step eq 'locus-viz') {
+		@patterns = ("locusViz");
+	}
+	foreach my $path (map { glob($_) } @patterns) {
+		if (-d $path) {
+			remove_tree($path);
+		} elsif (-e $path) {
+			unlink($path) or Stop_run("could not remove $path");
+		}
+	}
+	unlink("logs/$step.log", "logs/$step.commands.sh") if ($all == 1 || $step !~ m/$CONTINUESTEPS/);
+}
+
+sub Is_finished {
+	my ($step, $progress) = @_;
+	return((defined $progress->{$step}->{'status'} && $progress->{$step}->{'status'} eq 'finished') ? 1 : 0);
+}
+
+sub Skip_step {
+	my ($step) = @_;
+	my $datestring = localtime();
+	print "\n[$datestring] the $step step is already finished, skipping\n";
+}
+
+sub Start_step {
+	my ($step, $progress, $parameters, $PREFIX) = @_;
+	my $datestring = localtime();
+	print "\n[$datestring] ##### starting step: $step #####\n";
+
+	# remove incomplete output of a previous attempt, unless the step can continue from it
+	my $continue = (defined $progress->{$step}->{'status'} && $step =~ m/$CONTINUESTEPS/) ? 1 : 0;
+	Remove_output($step, $PREFIX, 0) if (defined $progress->{$step}->{'status'});
+	$progress->{$step}->{'status'} = 'started';
+	$progress->{$step}->{'parameter'} = (defined $parameters->{$step}) ? $parameters->{$step} : {};
+	Write_progress($progress);
+	@{$commandHistory{$step}} = ();
+	if ($continue == 1 && open(my $IN, '<', "logs/$step.commands.sh")) { # keep the commands that are already done
+		chomp(@{$commandHistory{$step}} = <$IN>);
+		close($IN);
+	}
+	return(time());
+}
+
+sub Finish_step {
+	my ($step, $progress, $stepBegin) = @_;
+	$progress->{$step}->{'status'} = 'finished';
+	Write_progress($progress);
+	my $datestring = localtime();
+	print "[$datestring] finished step: $step (".(time() - $stepBegin)." s)\n";
+}
+
+###########################################
+#### SUBROUTINES FOR EXECUTING COMMANDS ####
+###########################################
+
+sub Quote {
+	# quote a value for use on the commandline, only if necessary
+	my ($value) = @_;
+	return($value) if ($value =~ m/^[\w.\-\/=,:+\@%]+$/);
+	$value =~ s/'/'\\''/g;
+	return("'$value'");
+}
+
+sub Record_command {
+	# print the command to logs/, and update the file with all commands
+	my ($step, $command) = @_;
+	# commands that are repeated after an interruption may use a different number of threads
+	(my $sameCommand = $command) =~ s/--threads \d+//;
+	@{$commandHistory{$step}} = grep { (my $previous = $_) =~ s/--threads \d+//; $previous ne $sameCommand } @{$commandHistory{$step}};
+	push @{$commandHistory{$step}}, $command;
+	my ($OUT) = Open_FH("logs/$step.commands.sh");
+	print $OUT join("\n", @{$commandHistory{$step}})."\n";
+	close($OUT);
+	Print_commands(getcwd(), $ENV{'STARFISHDIR'});
+}
+
+sub Print_commands {
+	my ($OUTDIR, $starfishDIR) = @_;
+	my ($OUT) = Open_FH("starfish.commands.sh", "#!/bin/bash
+# all commands executed by starfish launch, in order. commands that were executed side
+# by side are listed one after the other. they use the input tables ome2assembly.txt,
+# ome2gff.txt and ome2repeats.txt in this directory, which were written by starfish launch
+set -euo pipefail
+STARFISHDIR=".Quote($starfishDIR)."
+export PATH=\$STARFISHDIR/bin:\$PATH
+cd ".Quote($OUTDIR)."
+mkdir -p geneFinder elementFinder
+");
+	foreach my $step (@STEPS) {
+		next if (! -f "logs/$step.commands.sh");
+		print $OUT "\n## $step\n";
+		open(my $IN, '<', "logs/$step.commands.sh") or Stop_run("could not open logs/$step.commands.sh for reading");
+		while (my $line = <$IN>) {
+			print $OUT $line;
+		}
+		close($IN);
+	}
+}
+
+sub Run_command {
+	# execute a command, print its output as usual and save a copy of it in logs/
+	# stops if the command fails, unless $allowFail is 1
+	my ($step, $command, $allowFail) = @_;
+	Record_command($step, $command);
+	open(my $LOG, '>>', "logs/$step.log") or Stop_run("could not open logs/$step.log for writing");
+	$LOG->autoflush(1);
+	print $LOG "## $command\n";
+	my $pid = open(my $IN, '-|');
+	Stop_run("could not fork a process: $!") if (not defined $pid);
+	if ($pid == 0) {
+		open(STDERR, '>&', \*STDOUT);
+		exec("bash", "-e", "-o", "pipefail", "-c", $command) or POSIX::_exit(127);
+	}
+	while (my $line = <$IN>) {
+		print $line;
+		print $LOG $line;
+	}
+	close($IN);
+	my $status = $?;
+	close($LOG);
+	if ($status != 0 && not defined $allowFail) {
+		Stop_run("the $step step failed while executing this command:\n$command\nCheck the output above, or ".getcwd()."/logs/$step.log. Repeat the same starfish launch command to continue from this step");
+	}
+	return($status);
+}
+
+sub Run_jobs {
+	# execute multiple commands side by side, and return the labels of all that failed
+	# output is printed when a command is done, so that the output of different commands is never mixed
+	# no new commands are started after one fails, except for figures, which don't depend on each other
+	my ($step, $jobs, $MAXJOBS, $progress) = @_;
+	my @waiting = @{$jobs};
+	my (%running, %locked, @failed);
+	my $finishedCount = 0;
+	Record_command($step, $_->{'command'}) foreach (@waiting);
+	open(my $LOG, '>>', "logs/$step.log") or Stop_run("could not open logs/$step.log for writing");
+	$LOG->autoflush(1);
+
+	while (scalar @waiting > 0 || scalar keys %running > 0) {
+
+		# start the next commands. commands with the same lock are never executed at the same time
+		my @skipped;
+		while (scalar keys %running < $MAXJOBS && scalar @waiting > 0) {
+			my $job = shift @waiting;
+			if (defined $job->{'lock'} && exists $locked{$job->{'lock'}}) {
+				push @skipped, $job;
+				next;
+			}
+			my $jobLog = "logs/jobs/$step.$job->{'name'}.log";
+			my $pid = fork();
+			Stop_run("could not fork a process: $!") if (not defined $pid);
+			if ($pid == 0) {
+				open(STDOUT, '>', $jobLog) or POSIX::_exit(126);
+				open(STDERR, '>&', \*STDOUT) or POSIX::_exit(126);
+				exec("bash", "-e", "-o", "pipefail", "-c", $job->{'command'}) or POSIX::_exit(127);
+			}
+			$running{$pid} = $job;
+			$locked{$job->{'lock'}} = 1 if (defined $job->{'lock'});
+		}
+		unshift @waiting, @skipped;
+
+		# wait for any command to finish
+		my $pid = waitpid(-1, 0);
+		last if ($pid == -1);
+		my $status = $?;
+		next if (not exists $running{$pid});
+		my $job = delete $running{$pid};
+		delete $locked{$job->{'lock'}} if (defined $job->{'lock'});
+
+		# print its output
+		my $jobLog = "logs/jobs/$step.$job->{'name'}.log";
+		my $output = "";
+		if (open(my $IN, '<', $jobLog)) {
+			while (my $line = <$IN>) {
+				$output .= $line;
+			}
+			close($IN);
+			unlink($jobLog);
+		}
+		if ($status != 0 && defined $job->{'log'} && -f $job->{'log'}) { # commands that print to their own log file
+			$output .= "last lines of ".getcwd()."/$job->{'log'}:\n".`tail -n 20 $job->{'log'}`;
+		}
+
+		# figures: make sure it exists, because starfish pair-viz only prints a warning if circos fails
+		my $result = "finished";
+		if ($status == 0 && defined $job->{'figure'}) {
+			if (! -s "$job->{'figure'}.png") {
+				if ($output =~ m/no nucmer alignments found/) {
+					$result = "finished without a figure, because nothing could be aligned:";
+					Print_warning("there is no $job->{'label'}, because nothing could be aligned");
+				} else {
+					$status = 1;
+				}
+			}
+		}
+		if ($status != 0) {
+			$result = "error: could not finish";
+			push @failed, $job->{'label'};
+			@waiting = () if (not defined $job->{'figure'});
+		} elsif (defined $progress && defined $job->{'figure'}) {
+			$progress->{$step}->{'job'}->{$job->{'figure'}} = 'finished';
+			Write_progress($progress);
+		}
+		$finishedCount++;
+		my $datestring = localtime();
+		$output .= "[$datestring] $result $job->{'label'} ($finishedCount of ".scalar(@{$jobs}).")\n";
+		print $output;
+		print $LOG "## $job->{'command'}\n$output";
+	}
+	return(\@failed);
+}
+
+##########################################
+#### SUBROUTINES FOR CHECKING RESULTS ####
+##########################################
+
+sub Annotate_result {
+	# starfish annotate only prints .filt_intersect files if a new gene overlaps with an existing gene
+	my ($outbase) = @_;
+	return((-s "$outbase.filt_intersect.ids") ? "$outbase.filt_intersect" : "$outbase.filt");
+}
+
+sub Log_contains {
+	my ($step, $pattern) = @_;
+	open(my $IN, '<', "logs/$step.log") or return(0);
+	my $lastLine = "";
+	while (my $line = <$IN>) {
+		$lastLine = "" if ($line =~ m/^## /); # only look at the output of the last command
+		$lastLine = $line if ($line =~ m/$pattern/);
+	}
+	return(($lastLine ne "") ? 1 : 0);
+}
+
+sub Check_files {
+	my ($step, @files) = @_;
+	foreach my $file (@files) {
+		Stop_run("the $step step finished, but ".getcwd()."/$file does not exist") if (! -f $file);
+		Stop_run("the $step step finished, but ".getcwd()."/$file is empty") if (-z $file);
+	}
+}
+
+sub Parse_column {
+	my ($file, $column) = @_;
+	my %values;
+	open(my $IN, '<', $file) or Stop_run("could not open $file for reading");
+	while (my $line = <$IN>) {
+		next if ($line =~ m/^#/);
+		chomp $line;
+		my @columns = split/\t/, $line;
+		$values{$columns[$column]}++ if (defined $columns[$column]);
+	}
+	return(\%values);
+}
+
+sub Count_values {
+	my ($file, $column) = @_;
+	return(Parse_column($file, $column));
+}
+
+sub Count_rows {
+	my ($file) = @_;
+	my $count = 0;
+	return($count) if (! -f $file);
+	open(my $IN, '<', $file) or Stop_run("could not open $file for reading");
+	while (my $line = <$IN>) {
+		$count++ if ($line !~ m/^#/ && $line !~ m/^\s*$/);
+	}
+	return($count);
+}
+
+sub Count_sequences {
+	my ($file) = @_;
+	my $count = 0;
+	open(my $IN, '<', $file) or Stop_run("could not open $file for reading");
+	while (my $line = <$IN>) {
+		$count++ if ($line =~ m/^>/);
+	}
+	return($count);
+}
+
+sub Check_ids {
+	# make sure that all IDs in a column of the first file are present in a column of the second file
+	my ($step, $file1, $column1, $file2, $column2) = @_;
+	my ($ids1) = Parse_column($file1, $column1);
+	my ($ids2) = Parse_column($file2, $column2);
+	my @missing = grep { not exists $ids2->{$_} } nsort keys %{$ids1};
+	Stop_run("the $step step finished, but these IDs in ".getcwd()."/$file1 are missing from ".getcwd()."/$file2: ".Shorten_list(\@missing)) if (scalar @missing > 0);
+}
+
+sub Check_omes {
+	my ($step, $idFile, $ome2assembly, $SEP) = @_;
+	my ($ids) = Parse_column($idFile, 0);
+	foreach my $id (nsort keys %{$ids}) {
+		my ($ome) = split(/\Q$SEP\E/, $id);
+		Stop_run("the $step step finished, but the gene $id in ".getcwd()."/$idFile is not from any genome in --assembly") if (not exists $ome2assembly->{$ome});
+	}
+}
+
+sub Genes_missing_from_gff {
+	my ($idFile, $gffFile, $NAMEFIELD, $TARGETFEAT) = @_;
+	my ($ids) = Parse_column($idFile, 0);
+	open(my $IN, '<', $gffFile) or Stop_run("could not open $gffFile for reading");
+	while (my $line = <$IN>) {
+		next if ($line =~ m/^#/);
+		chomp $line;
+		my ($featureType, $info) = (split/\t/, $line)[2,8];
+		next if ((not defined $info) || $featureType ne $TARGETFEAT);
+		my ($geneID) = "\t$info" =~ m/[;\t]$NAMEFIELD([^;]+)/;
+		delete $ids->{$geneID} if (defined $geneID);
+	}
+	my @missing = nsort keys %{$ids};
+	return(\@missing);
+}
+
+sub Parse_reference_sites {
+	# the empty site associated with the reference boundaries of each element, which are the ones drawn by starfish pair-viz --mode all
+	my ($statsFile) = @_;
+	my %element2site;
+	open(my $IN, '<', $statsFile) or Stop_run("could not open $statsFile for reading");
+	while (my $line = <$IN>) {
+		next if ($line =~ m/^#/);
+		chomp $line;
+		my ($elementID, $elementContigID, $emptyContigID, $quality) = (split/\t/, $line)[0,2,8,15];
+		@{$element2site{$elementID}} = ($elementContigID, $emptyContigID) if (defined $quality && $quality eq 'ref');
+	}
+	return(\%element2site);
+}
+
+sub Parse_omes_with_features {
+	# all genomes with at least one element or empty site
+	my ($statsFile, $SEP) = @_;
+	my %omes;
+	foreach my $column (2, 8) {
+		my ($contigIDs) = Parse_column($statsFile, $column);
+		foreach my $contigID (keys %{$contigIDs}) {
+			my ($ome) = split(/\Q$SEP\E/, $contigID);
+			$omes{$ome} = 1;
+		}
+	}
+	return(\%omes);
+}
+
+##################################
+#### SUBROUTINES FOR PRINTING ####
+##################################
+
+sub Shorten_list {
+	my ($list) = @_;
+	my $MAX = 10;
+	return(join(", ", @{$list})) if (scalar @{$list} <= $MAX);
+	return(join(", ", @{$list}[0..($MAX - 1)])." and ".(scalar(@{$list}) - $MAX)." more");
+}
+
+sub Print_warning {
+	# all warnings are printed again at the end, where they are easier to see
+	my ($message) = @_;
+	my $datestring = localtime();
+	print "[$datestring] warning: $message\n";
+	push @allWarnings, $message;
+}
+
+sub Repeat_warnings {
+	return() if (scalar @allWarnings == 0);
+	print "\nwarnings:\n";
+	print "- $_\n" foreach (@allWarnings);
+	print "\n";
+}
+
+sub Print_report {
+	my ($elementBase, $CLASSIFIED, $regionCount) = @_;
+	my $datestring = localtime();
+	print "\n[$datestring] ##### results in ".getcwd()." #####\n";
+	print "elements: ".Count_rows("$elementBase.feat")." ($elementBase.feat)\n";
+	if ($CLASSIFIED == 1) {
+		my ($familyCount) = Parse_column("$elementBase.ann.feat", 1);
+		print "elements per family: ".join(", ", map { "$_ $familyCount->{$_}" } nsort keys %{$familyCount})." ($elementBase.ann.feat)\n";
+	}
+	print "regions with elements: $regionCount (regionFinder/)\n" if ($regionCount > 0);
+	Repeat_warnings();
+}
+
+sub Nothing_found {
+	# finish without an error status: finding nothing is a valid result
+	my ($message) = @_;
+	my $datestring = localtime();
+	print "\n[$datestring] $message. There is nothing left to do, so all steps after this one are skipped. Results so far are in ".getcwd()."\n";
+	Repeat_warnings();
+	print "[$datestring] done\n";
+	exit(0);
+}
+
+sub Stop_run {
+	my ($message) = @_;
+	my $datestring = localtime();
+	die("\n\n[$datestring] error: $message, exiting..\n");
+}
+
+sub Opts_check {
+	my ($opts) = @_;
+	usage("\nError: no arguments provided\n") if (scalar keys %{$opts} == 0);
+	usage("\nError: please provide a file to --assembly\n") if (not defined $opts->{'assembly'});
+	usage("\nError: the file provided to --assembly does not exist\n") if (! -f $opts->{'assembly'});
+	usage("\nError: please provide a string to --prefix\n") if (not defined $opts->{'prefix'});
+	usage("\nError: --prefix can only contain letters, numbers, '.', '-' and '_'\n") if ($opts->{'prefix'} !~ m/^\w[\w.\-]*$/);
+	usage("\nError: please provide a directory to --outdir\n") if (not defined $opts->{'outdir'});
+	usage("\nError: --outdir can't contain spaces or quotes\n") if (File::Spec->rel2abs($opts->{'outdir'}) =~ m/[\s'"]/);
+	usage("\nError: the path provided to --outdir exists, but is not a directory\n") if (-e $opts->{'outdir'} && ! -d $opts->{'outdir'});
+	if (defined $opts->{'gff'}) {
+		usage("\nError: the file provided to --gff does not exist\n") if (! -f $opts->{'gff'});
+	}
+	if (defined $opts->{'orthologs'}) {
+		usage("\nError: the file provided to --orthologs does not exist\n") if (! -f $opts->{'orthologs'});
+	}
+	if (defined $opts->{'repeats'}) {
+		usage("\nError: the file provided to --repeats does not exist\n") if (! -f $opts->{'repeats'});
+	}
+	if (defined $opts->{'ann'}) {
+		usage("\nError: the file provided to --ann does not exist\n") if (! -f $opts->{'ann'});
+	}
+	if (defined $opts->{'control'}) {
+		usage("\nError: the file provided to --control does not exist\n") if (! -f $opts->{'control'});
+	}
+	if (defined $opts->{'restart'}) {
+		usage("\nError: unrecognized option for --restart, must be either ".join(", ", @STEPS)."\n") if (not grep { $_ eq $opts->{'restart'} } @STEPS);
+	}
+	if (not defined $opts->{'separator'}) {
+		$opts->{'separator'} = '_';
+	} elsif ($opts->{'separator'} eq ':') {
+		usage("\nError: the separator character cannot be ':'\n");
+	} elsif ($opts->{'separator'} eq ';') {
+		usage("\nError: the separator character cannot be ';'\n");
+	} elsif ($opts->{'separator'} eq '|') {
+		usage("\nError: the separator character cannot be '|'\n");
+	}
+	if (not defined $opts->{'nameField'}) {
+		$opts->{'nameField'} = 'Name=';
+	}
+	if (not defined $opts->{'targetFeat'}) {
+		$opts->{'targetFeat'} = 'mRNA';
+	}
+	if (not defined $opts->{'threads'}) {
+		$opts->{'threads'} = 2;
+	} elsif ($opts->{'threads'} < 1) {
+		usage("\nError: the argument for --threads must be an integer greater than 0\n");
+	}
+}
