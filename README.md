@@ -27,9 +27,17 @@ The whole workflow can also be run with one command, `starfish launch`, which ta
   src="/assets/starfishWorkflow_v2.0.png"
   style="display: center; margin: 0 auto; max-width: 400px">
 
-## What's new in v2.0
+## What's new in v2
 
-> **Please note:** starfish v2.0 is still a beta version. The final family classifications are still being determined, so family names and assignments may change.
+> **Please note:** starfish v2 is still a beta version. The final family classifications are still being determined, so family names and assignments may change.
+
+New in v2.1.0:
+
+* `starfish launch` runs the whole workflow with one command and one control file. It is optional, and every step can still be run on its own.
+* `starfish insert` and `starfish locus-viz --mode region` now process multiple genomes or regions at the same time, up to the number of `--threads`. Results are unchanged.
+* `R`, `gggenomes` and `svglite`, which `starfish locus-viz` needs, are now installed with starfish.
+
+New in v2.0:
 
 * *Starships* are now classified into families, subfamilies and cargotypes with three new commands. `starfish family` places captains on a reference phylogeny of 1,028 captains, replacing the HMM search. `starfish subfamily` replaces naves, and `starfish cargotype` replaces k-mer based haplotypes with nucleotide-based comparisons.
 * `starfish subfamily` and `starfish cargotype` group elements by average linkage on an explicit criterion of 80% identity over 80% of the longer sequence. Both do this by calling `starfish group`, which can also be used to regroup elements with other thresholds. Groups are now written to a `.tsv` file, which `starfish dereplicate` and `starfish cargo` read in place of an MCL-formatted file.
@@ -37,7 +45,8 @@ The whole workflow can also be run with one command, `starfish launch`, which ta
 * The default minimum element length is now 6 kb instead of 15 kb in `starfish insert`.
 * `starfish dereplicate` is faster and gives identical results on repeated runs.
 * `starfish dereplicate-hood`, `starfish sim --mode element` and, as of v2.0.1, `starfish extend` are retired, and the old captain references moved to `db/legacy/`.
-* See the release notes of [v2.0.0](https://github.com/egluckthaler/starfish/releases/tag/v2.0.0) and [v2.0.1](https://github.com/egluckthaler/starfish/releases/tag/v2.0.1) for all breaking changes before you update an existing analysis.
+
+See the release notes of [v2.0.0](https://github.com/egluckthaler/starfish/releases/tag/v2.0.0), [v2.0.1](https://github.com/egluckthaler/starfish/releases/tag/v2.0.1) and [v2.1.0](https://github.com/egluckthaler/starfish/releases/tag/v2.1.0) for all breaking changes before you update an existing analysis.
 
 ## Quick install with conda
 
@@ -49,7 +58,7 @@ conda create -c egluckthaler -n starfish python=3.8 starfish
 conda activate starfish
 ```
 
-This installs the latest stable version. To install the v2.0 beta described above, use this `conda create` command instead:
+This installs the latest stable version. To install the v2 beta described above, use this `conda create` command instead:
 
 ```
 conda create -c egluckthaler/label/beta -n starfish python=3.8 starfish
