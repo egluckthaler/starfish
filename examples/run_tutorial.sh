@@ -591,6 +591,7 @@ check_output(){
     [[ -d locusViz ]] && check_png locusViz
     if [[ -d schematicViz ]]; then
         check_png schematicViz
+        check_file schematicViz/macpha6.mp040_s00001.svg
         check_value "tick marks in schematicViz" "$EXPECT_TICKS" "$(grep -c 'tick$' schematicViz/macpha6.mp040_s00001.ticks.config || true)"
     fi
 

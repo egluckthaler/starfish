@@ -1154,7 +1154,7 @@ Optional:
 
 This command facilitates the generation of synteny plots using either ```nucmer``` or ```minimap2``` and ```gggenomes```. It accepts three different types of input data: ```--mode region``` for homologous genomic regions, ```--mode element``` for a custom list of elements, and ```--mode schematic``` for individual elements. A 'best guess' dimension for the .svg and .png output files will be determined based on the number of elements and element length. If this best guess results in a wonky figure, or if you want to change any aspect of the generated synteny plot *post hoc*, edit the .R script that is printed out and execute it directly from the commandline rather than running this command again.
 
-Note: base ```R``` with the ```gggenomes``` package must be installed and accessible from commandline. Extensive benchmarking of ```minimap2``` has revealed known issues regarding its chaining algorithm, which frequenctly results in missing alignments. We recommend using ```--aligner nucmer``` for this reason. 
+Note: ```R``` with the ```gggenomes``` and ```svglite``` packages must be accessible from commandline. They are installed with starfish from v2.1.0 onwards. Extensive benchmarking of ```minimap2``` has revealed known issues regarding its chaining algorithm, which frequenctly results in missing alignments. We recommend using ```--aligner nucmer``` for this reason. 
 
 ## ```genome-viz```
 ```

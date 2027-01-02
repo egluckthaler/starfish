@@ -22,7 +22,7 @@ requirements:
     - mummer4=4.0.0
     - bedtools=2.30.0
     - sourmash>=4.6
-    - blast=2.12.0
+    - blast=2.16.0  # 2.12.0 can't be installed together with r-gggenomes (libcurl and zlib versions conflict)
     - mcl=14.137
     - circos=0.69.8
     - perl-font-ttf=1.06  # circos fails with perl-font-ttf 1.07, which needs Class::Tiny
@@ -36,11 +36,15 @@ requirements:
     - samtools=1.6
     - strobealign=0.13.*  # default aligner for starfish coverage
     - eggnog-mapper=2.1.12
+    - r-base=4.4.0
+    - r-gggenomes=1.2.0  # starfish locus-viz: synteny figures
+    - r-svglite=2.1.3    # starfish locus-viz: ggsave needs it to write the .svg
 
 test:
   commands:
     - "starfish version"
     - "starfish insert -h 2>&1 | grep -q \"usage: starfish insert\""
+    - "Rscript -e 'library(gggenomes); library(svglite)'"
 
 about:
   home: "https://github.com/egluckthaler/starfish"
