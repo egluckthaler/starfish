@@ -89,12 +89,6 @@ jobs:
           python=3.8 starfish=${{ env.VERSION }}
         cache-environment: false
 
-    # only needed for packages up to v2.0.1, which don't install R and gggenomes themselves
-    - name: Install R and gggenomes for locus-viz
-      run: |
-        micromamba create -y -n viz -c conda-forge --override-channels r-gggenomes r-svglite
-        echo "$MAMBA_ROOT_PREFIX/envs/viz/bin" >> "$GITHUB_PATH"
-
     # foldseek (used by structurefilter) needs a newer zlib than starfish's other
     # dependencies allow, so it also gets its own environment (see docs/installation.md)
     - name: Install foldseek for structurefilter
