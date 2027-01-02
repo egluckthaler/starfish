@@ -215,7 +215,8 @@ Required:
 Required, with defaults:
 -s, --separator     STR    character separating genomeID from featureID.
                            (default: '_')
--T, --threads       INT    number of threads for parallel BLASTn search.
+-T, --threads       INT    number of genomes to process at the same time, with 1
+                           thread each. extra threads are split among genomes.
                            (default: 2)
 --upstream          I-I    bp range to search upstream of candidate captains.
                            (default: 0-8000)
@@ -264,7 +265,11 @@ To reduce the risk of false positives, several filtering steps are implemented:
 
 Several hardcoded values within the command script are used to flag possible false positives in the outputted .stats file based on the expected minimum and maximum length of the direct repeats, the maximum length of an empty site, the minimum and maximum lengths of predicted elements, and the maximum distance between the captain start codon and the 5' end of the element (a warning is printed when the captain lies more than 3000 bp from the 5' end). You should never have to edit these, but if you want to, they are located at the top of the command script. 
 
-Checkpoint files are periodically printed out to help restart interrupted analyses. If you change ANY filtering parameters, you should remove any existing checkpoint files and restart the analysis. 
+Genomes are processed at the same time, starting with the genomes that have the most candidate captains, e.g., ```-T 12``` works on the captains of 12 genomes at once. All genomes share a single copy of the assemblies in memory. The output of each genome is printed when it is done; until then, it can be followed in ```checkpoints/<prefix>.<genomeID>.insert.log```. If the searches for a genome fail, the other genomes are still completed, and the command then stops with an error and lists the genomes that failed. With ```-T 1```, the captains of all genomes are processed together. The number of threads does not change the results.
+
+To process many genomes, run a single command with more threads instead of splitting the BED file into one run per genome. A run that is only given the captains of one genome can't ignore the regions upstream of captains in other genomes, and may report them as false secondary insertion sites.
+
+Checkpoint files are periodically printed out to help restart interrupted analyses. Each genome has its own checkpoint files, so to continue an interrupted analysis, run the same command again. Analyses that were started with ```-T 1``` or with starfish v2.0.1 or earlier continue with all genomes processed together. If you change ANY filtering parameters, you should remove any existing checkpoint files and restart the analysis. 
 
 The outputted BED file may contain multiple candidate 'insert' boundary features for a given element that will be compared against each other in ```summarize```. Boundaries associated with putatively 'clean' target sites will have the sequence of the target site printed in their attributes column. 
 
