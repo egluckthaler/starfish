@@ -4,6 +4,7 @@ use warnings;
 use FileHandle;
 use File::Basename;
 use Cwd qw(abs_path);
+use POSIX ();
 use Data::Dumper;
 use Text::Levenshtein qw(distance);
 use Exporter qw(import);
@@ -32,6 +33,8 @@ Group_opts_check
 Run_group
 Element_group_hash
 Commandline_check
+Execute_figures
+Execute_circos
 Format_check_fasta
 Format_check_fasta_paths
 Format_check_gff
@@ -569,6 +572,58 @@ sub Commandline_check {
 		my $failcheck = `which $arg 2>&1`;
 		if (($failcheck =~ m/no $arg/) || ($failcheck =~ m/^$/)) { die("[$datestring] error: can't exec $arg on commandline (are you sure its in your PATH?), exiting..\n");}
 	}
+}
+
+# execute a subroutine for multiple figures at the same time, with 1 forked process per figure
+# forked processes share the memory used by the assemblies with the main process
+# the subroutine is given a figure and must return 0 on success; returns all figures that failed
+sub Execute_figures {
+	my ($figures, $MAXFIGURES, $figureSub) = @_;
+	my @waiting = @{$figures};
+	my (%pid2figure, %failed);
+	my $stop = sub { kill('TERM', keys %pid2figure); die "\n\nstopped by signal $_[0], exiting..\n"; };
+	local $SIG{'TERM'} = $stop;
+	local $SIG{'INT'} = $stop;
+	local $SIG{'CHLD'} = 'DEFAULT'; # otherwise waitpid can't tell when a process is done
+
+	while (scalar @waiting > 0 || scalar keys %pid2figure > 0) {
+		while (scalar @waiting > 0 && scalar keys %pid2figure < $MAXFIGURES) {
+			my $figure = shift @waiting;
+			my $pid = fork();
+			if (not defined $pid) {
+				my $error = $!;
+				kill('TERM', keys %pid2figure);
+				my $datestring = localtime();
+				die "\n\n[$datestring] error: could not fork a process for $figure, exiting..\n$error\n";
+			} elsif ($pid == 0) {
+				$SIG{'TERM'} = 'DEFAULT';
+				$SIG{'INT'} = 'DEFAULT';
+				my $failcheck = eval { $figureSub->($figure) };
+				print STDERR $@ if ($@);
+				POSIX::_exit((defined $failcheck && $failcheck == 0) ? 0 : 1);
+			}
+			$pid2figure{$pid} = $figure;
+		}
+
+		# wait for any of the running processes to finish
+		my $pid = waitpid(-1, 0);
+		my $exitStatus = $?;
+		next if (not exists $pid2figure{$pid});
+		my $figure = delete $pid2figure{$pid};
+		$failed{$figure} = 1 if ($exitStatus != 0);
+	}
+	my @failedFigures = grep { exists $failed{$_} } @{$figures};
+	return(\@failedFigures);
+}
+
+# returns 0 on success, or the error message printed by circos
+sub Execute_circos {
+	my ($configFile, $outprefix) = @_;
+	my @circosLines = `circos -conf $configFile -outputfile $outprefix 2>&1`;
+	return(0) if ($? == 0);
+	my $errorMessage = join("", grep { $_ !~ m/^debuggroup|^Use of uninitialized value/ } @circosLines);
+	$errorMessage = "circos did not print an error message\n" if ($errorMessage eq '');
+	return($errorMessage);
 }
 
 sub Format_check_fasta {

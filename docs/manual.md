@@ -1161,7 +1161,7 @@ Required:
 -o, --outdir        DIR    output directory.
 
 Required, with defaults:
--T, --threads       INT    number of threads.
+-T, --threads       INT    max number of figures to process at the same time.
                            (default: 1)
 -u, --upstream      INT    bp to align and visualize upstream.
                            (default: 100000)
@@ -1210,6 +1210,10 @@ Optional:
 ```
 
 This command facilitates alignment generation and visualization for assessing element annotation quality and fuelling exploratory analyses. It makes extensive use of the ```mafft``` and ```nucmer``` alignment softwares, as well as ```circos``` visualization package. 
+
+```--threads``` sets how many figures are aligned and drawn at the same time with ```--mode all``` and ```--mode regions```. If there are more threads than figures, the remaining threads are used by ```mafft```. All figures share the assemblies in memory, but each ```mafft``` or ```nucmer``` alignment needs its own memory.
+
+If a sequence can't be aligned, the remaining figures are still completed before the command stops with an error that lists the ones that failed. Figures that ```circos``` could not draw are listed in a warning. Repeat the same command to only process the missing figures.
 
 ```--mode all``` comparisons of ```--type empty``` visualize the alignment of an element against its reference empty insertion site (as annotated in ```--flank``` or ```--stats```). 
 
@@ -1315,6 +1319,8 @@ Required, if --mode single:
 -q, --que         STR    query genomeID.
 
 Required, with defaults:
+-T, --threads     INT    max number of genomes to draw at the same time.
+                         (default: 1)
 -s, --separator   STR    character separating genomeID from featureID.
                          (default: '_')
 -l, --length      INT    min length of contigs to visualize, in bp.
@@ -1333,3 +1339,5 @@ Optional:
 -h, --help               print more details and exit.
 ```
 This script visualizes genome-wide elements and insertion sites or regions on a genome-by-genome basis using ```circos```. ```--mode all``` will visualize each genome in the --bed file, while ```--mode single``` will visualize a single query genome in the --bed file. Elements present in the focal genome are colored red. All genomic regions with at least one element in at least one genome or all insertion sites are labeled around the perimeter of the plot. 
+
+```--threads``` sets how many genomes are drawn at the same time with ```--mode all```. Genomes without any contigs of at least ```--length``` bp that have elements or insertion sites are skipped with a warning. If ```circos``` fails for a genome, the remaining genomes are still drawn before the command stops with an error that lists the ones that failed.
