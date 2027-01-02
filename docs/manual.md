@@ -156,7 +156,7 @@ tyr   db/captainRefs/captainRefs_1028.hmm   db/captainRefs/captainRefs_1028.fast
 
 The ```[filterOG]``` section sets which orthogroups are given to ```starfish dereplicate```. By default, orthogroups found in a single genome (```absent = n-2```, where n is the number of genomes in ```--orthologs```) or with more than 8 copies in any genome (```copies = 8```) are removed.
 
-Alignments between elements and their insertion sites (```[pair-viz]```) and alignments of all genotypes in each region (```[locus-viz]```) are drawn by default, and can be turned off with ```run = no```. Figures of each genome (```[genome-viz]```) are not, but can be turned on with ```run = yes```. ```[locus-viz]``` needs ```R``` with the ```gggenomes``` and ```svglite``` packages. It draws regions one after the other, which takes about a minute per region for the example data with 4 threads, so consider turning it off if you expect many regions.
+Alignments between elements and their insertion sites (```[pair-viz]```) and alignments of all genotypes in each region (```[locus-viz]```) are drawn by default, and can be turned off with ```run = no```. Figures of each genome (```[genome-viz]```) are not, but can be turned on with ```run = yes```. ```[locus-viz]``` needs ```R``` with the ```gggenomes``` and ```svglite``` packages. It takes about 2 minutes for the 6 regions in the example data with 4 threads, so consider turning it off if you expect many regions.
 
 ### Threads and memory
 
@@ -1235,7 +1235,8 @@ Required:
 -o, --outdir        DIR    output directory.
 
 Required, with defaults:
--T, --threads       INT    number of threads for alignment software.
+-T, --threads       INT    number of threads for alignment software, and max number of
+                           regions to process at the same time if --mode region.
                            (default: 1)
 -U, --upstream      INT    bp to align and visualize upstream.
                            (default: 0)
@@ -1287,6 +1288,8 @@ Optional:
 ```
 
 This command facilitates the generation of synteny plots using either ```nucmer``` or ```minimap2``` and ```gggenomes```. It accepts three different types of input data: ```--mode region``` for homologous genomic regions, ```--mode element``` for a custom list of elements, and ```--mode schematic``` for individual elements. A 'best guess' dimension for the .svg and .png output files will be determined based on the number of elements and element length. If this best guess results in a wonky figure, or if you want to change any aspect of the generated synteny plot *post hoc*, edit the .R script that is printed out and execute it directly from the commandline rather than running this command again.
+
+With ```--mode region```, up to ```--threads``` regions are aligned and drawn at the same time. The number of threads does not change the figures.
 
 Note: ```R``` with the ```gggenomes``` and ```svglite``` packages must be accessible from commandline. They are installed with starfish from v2.1.0 onwards. Extensive benchmarking of ```minimap2``` has revealed known issues regarding its chaining algorithm, which frequenctly results in missing alignments. We recommend using ```--aligner nucmer``` for this reason. 
 

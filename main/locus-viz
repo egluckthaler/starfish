@@ -27,7 +27,8 @@ Required:
 -o, --outdir        DIR    output directory.
 
 Required, with defaults:
--T, --threads       INT    number of threads for alignment software.
+-T, --threads       INT    number of threads for alignment software, and max number of
+                           regions to process at the same time if --mode region.
                            (default: 1)
 -U, --upstream      INT    bp to align and visualize upstream.
                            (default: 0)
@@ -247,21 +248,32 @@ minimap2               $opts{minimapopts} -t $opts{threads}\n\n";
 			} elsif ($opts{'mode'} eq 'region') {
 
 				# iterate through each region, print out region-specific alignment files based on $prefix
+				my @regionsToAlign;
 				foreach my $regionID (nsort keys %{$regionCoords}) {
 					if ((! -f "$opts{'outdir'}/$opts{'prefix'}.$regionID.links.tsv") || ($opts{'force'} == 1)) {
-						my @haplotypeList = @{$regionList->{$regionID}};
-						my %haplotypeCoords = %{$regionCoords->{$regionID}};
-						next if (scalar @haplotypeList < 2);
-						if ($opts{'aligner'} eq 'nucmer') {
-							my ($failcheck) = Nucmer_wrapper(\@haplotypeList, \%haplotypeCoords, $id2sequence, "$opts{'prefix'}.$regionID", $opts{'nucmeropts'}, $opts{'deltafilteropts'}, $opts{'threads'}, $opts{'outdir'});
-							if ($failcheck != 0) { die "\n\n[$datestring] error: could not execute mummer on commandline, exiting..\n$!\n";}
-						} elsif ($opts{'aligner'} eq 'minimap2') {
-							my ($failcheck) = Minimap_wrapper(\@haplotypeList, \%haplotypeCoords, $id2sequence, "$opts{'prefix'}.$regionID", $opts{'minimapopts'}, $opts{'threads'}, $opts{'outdir'});
-							if ($failcheck != 0) { die "\n\n[$datestring] error: could not execute minimap2 on commandline, exiting..\n$!\n";}
-						}
+						next if (scalar @{$regionList->{$regionID}} < 2);
+						push @regionsToAlign, $regionID;
 					} else {
 						print "[$datestring] $opts{'outdir'}/$opts{'prefix'}.$regionID.links.tsv exists, skipping alignment\n";
-					}		
+					}
+				}
+
+				# align up to --threads regions at the same time, and divide any threads that are left over among them
+				my $threadsPerRegion = (scalar @regionsToAlign > 0) ? floor($opts{'threads'} / scalar @regionsToAlign) : 1;
+				$threadsPerRegion = 1 if ($threadsPerRegion < 1);
+				my ($failedRegions) = Execute_regions(\@regionsToAlign, $opts{'threads'}, 'aligned', sub {
+					my ($regionID) = @_;
+					if ($opts{'aligner'} eq 'nucmer') {
+						return(Nucmer_wrapper($regionList->{$regionID}, $regionCoords->{$regionID}, $id2sequence, "$opts{'prefix'}.$regionID", $opts{'nucmeropts'}, $opts{'deltafilteropts'}, $threadsPerRegion, $opts{'outdir'}));
+					} elsif ($opts{'aligner'} eq 'minimap2') {
+						return(Minimap_wrapper($regionList->{$regionID}, $regionCoords->{$regionID}, $id2sequence, "$opts{'prefix'}.$regionID", $opts{'minimapopts'}, $threadsPerRegion, $opts{'outdir'}));
+					}
+				});
+				if (scalar @{$failedRegions} > 0) {
+					# remove incomplete alignments, so that they are not used if this command is executed again
+					unlink("$opts{'outdir'}/$opts{'prefix'}.$_.links.tsv") foreach (@{$failedRegions});
+					$datestring = localtime();
+					die "\n\n[$datestring] error: could not execute $opts{'aligner'} on commandline for ".join(", ", @{$failedRegions}).", exiting..\n";
 				}
 			} 		
 		}
@@ -289,18 +301,67 @@ minimap2               $opts{minimapopts} -t $opts{threads}\n\n";
 			Filter_links($elementList, $starshipCoords, $opts{'upstream'}, $opts{'downstream'}, $opts{'mode'}, $opts{'aligner'}, $opts{'prefix'}, $opts{'outdir'}) if ($opts{'mode'} eq 'element'); # there are no alignments to filter if --mode schematic
 			Execute_gggenomes($configFiles, $opts{'mode'}, $opts{'aligner'}, $opts{'units'}, $opts{'outdir'});
 		} elsif ($opts{'mode'} eq 'region') {
-			foreach my $regionID (nsort keys %{$regionCoords}) {
-				my @haplotypeList = @{$regionList->{$regionID}};
-				my %haplotypeCoords = %{$regionCoords->{$regionID}};
-				next if (scalar @haplotypeList < 2);
-				($configFiles) = Print_config_files(\@haplotypeList, $starshipFeatures, \%haplotypeCoords, \%contig2gene, $seq2gc, $opts{'upstream'}, $opts{'downstream'}, $opts{'mode'}, $opts{'ticks'}, "$opts{'prefix'}.$regionID", $opts{'outdir'});
-				Filter_links(\@haplotypeList, \%haplotypeCoords, $opts{'upstream'}, $opts{'downstream'}, $opts{'mode'}, $opts{'aligner'}, "$opts{'prefix'}.$regionID", $opts{'outdir'});
-				Execute_gggenomes($configFiles, $opts{'mode'}, $opts{'aligner'}, $opts{'units'}, $opts{'outdir'});
+			my @regionsToDraw = grep { scalar @{$regionList->{$_}} > 1 } nsort keys %{$regionCoords};
+			my ($failedRegions) = Execute_regions(\@regionsToDraw, $opts{'threads'}, 'processed', sub {
+				my ($regionID) = @_;
+				my ($regionConfigFiles) = Print_config_files($regionList->{$regionID}, $starshipFeatures, $regionCoords->{$regionID}, \%contig2gene, $seq2gc, $opts{'upstream'}, $opts{'downstream'}, $opts{'mode'}, $opts{'ticks'}, "$opts{'prefix'}.$regionID", $opts{'outdir'});
+				Filter_links($regionList->{$regionID}, $regionCoords->{$regionID}, $opts{'upstream'}, $opts{'downstream'}, $opts{'mode'}, $opts{'aligner'}, "$opts{'prefix'}.$regionID", $opts{'outdir'});
+				Execute_gggenomes($regionConfigFiles, $opts{'mode'}, $opts{'aligner'}, $opts{'units'}, $opts{'outdir'});
+				return(0);
+			});
+			if (scalar @{$failedRegions} > 0) {
+				$datestring = localtime();
+				die "\n\n[$datestring] error: could not print config files for ".join(", ", @{$failedRegions}).", exiting..\n";
 			}
 		}
 
 		$datestring = localtime();
 		print "[$datestring] done\n";
+}
+
+# execute a subroutine for multiple regions at the same time, with 1 forked process per region
+# forked processes share the memory used by the assemblies with this process
+# the subroutine is given a regionID and must return 0 on success; returns all regions that failed
+sub Execute_regions {
+	my ($regionIDs, $MAXREGIONS, $action, $regionSub) = @_;
+	my @waiting = @{$regionIDs};
+	my (%pid2region, @failed);
+	my $doneRegions = 0;
+	my $stop = sub { kill('TERM', keys %pid2region); die "\n\nstopped by signal $_[0], exiting..\n"; };
+	local $SIG{'TERM'} = $stop;
+	local $SIG{'INT'} = $stop;
+
+	while (scalar @waiting > 0 || scalar keys %pid2region > 0) {
+		while (scalar @waiting > 0 && scalar keys %pid2region < $MAXREGIONS) {
+			my $regionID = shift @waiting;
+			my $pid = fork();
+			if (not defined $pid) {
+				my $error = $!;
+				kill('TERM', keys %pid2region);
+				my $datestring = localtime();
+				die "\n\n[$datestring] error: could not fork a process for $regionID, exiting..\n$error\n";
+			} elsif ($pid == 0) {
+				$SIG{'TERM'} = 'DEFAULT';
+				$SIG{'INT'} = 'DEFAULT';
+				my $failcheck = eval { $regionSub->($regionID) };
+				print STDERR $@ if ($@);
+				POSIX::_exit((defined $failcheck && $failcheck == 0) ? 0 : 1);
+			}
+			$pid2region{$pid} = $regionID;
+		}
+
+		# wait for any of the running processes to finish
+		my $pid = waitpid(-1, 0);
+		my $exitStatus = $?;
+		next if (not exists $pid2region{$pid});
+		my $regionID = delete $pid2region{$pid};
+		$doneRegions++;
+		push @failed, $regionID if ($exitStatus != 0);
+		my $datestring = localtime();
+		print "[$datestring] ".(($exitStatus == 0) ? $action : "error: could not finish")." $regionID ($doneRegions / ".scalar(@{$regionIDs})." regions done)\n";
+	}
+	@failed = nsort @failed;
+	return(\@failed);
 }
 
 sub Execute_gggenomes {
@@ -716,10 +777,10 @@ sub Minimap_wrapper {
 		
 		if (defined $id2sequence->{$refContigID} && defined $id2sequence->{$queContigID}) {
 		
-			my $refFile = "$OUTDIR/ref.fna";
+			my $refFile = "$outprefix.ref.fna";
 			my ($refOUT) = Open_FH($refFile);
 			print $refOUT ">$refLocus\n$id2sequence->{$refContigID}\n";
-			my $queFile = "$OUTDIR/que.fna";
+			my $queFile = "$outprefix.que.fna";
 			my ($queOUT) = Open_FH($queFile);
 			print $queOUT ">$queLocus\n$id2sequence->{$queContigID}\n";
 		
@@ -776,10 +837,10 @@ sub Nucmer_wrapper {
 		my ($queBegin, $queEnd, $queStrand, $queTag, $queAnn, $queContigID) = @{$locusCoords->{$queLocus}};
 		my ($refBegin, $refEnd, $refStrand, $refTag, $refAnn, $refContigID) = @{$locusCoords->{$refLocus}};
 
-		my $refFile = "$OUTDIR/ref.fna";
+		my $refFile = "$outprefix.ref.fna";
 		my ($refOUT) = Open_FH($refFile);
 		print $refOUT ">$refLocus\n$id2sequence->{$refContigID}\n";
-		my $queFile = "$OUTDIR/que.fna";
+		my $queFile = "$outprefix.que.fna";
 		my ($queOUT) = Open_FH($queFile);
 		print $queOUT ">$queLocus\n$id2sequence->{$queContigID}\n";
 
