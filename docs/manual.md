@@ -58,6 +58,135 @@ Most commands have options to specify a character for ```separator``` as well as
 |7|neighbourhoodID/elementID|
 |8|attributes with ```;``` delimited fields|
 
+# Running the whole workflow
+
+## ```launch```
+```
+usage: starfish launch [args]
+
+run the whole starfish workflow with one command.
+every step can also be run on its own with the other starfish commands.
+
+Required:
+-a, --assembly    FILE   2 column tsv: genomeID, path to assembly FASTA.
+-x, --prefix      STR    prefix for naming all output files.
+-o, --outdir      DIR    output directory. made if it does not exist. to continue
+                         an interrupted run, use the same directory again.
+
+Required, with defaults:
+-T, --threads     INT    number of threads, and max number of genomes, gene sets
+                         and figures to process at the same time.
+                         (default: 2)
+-s, --separator   STR    character separating genomeID from featureID.
+                         (default: '_')
+-n, --nameField   STR    GFF attribute field where features are named.
+                         (default: 'Name=')
+--targetFeat      STR    feature to parse from GFF file
+                         (default: mRNA)
+
+Optional:
+-g, --gff         FILE   2 column tsv: genomeID, path to GFF.
+                         (genomes can be missing; they are still searched for
+                         elements, but are left out of region finding)
+-O, --orthologs   FILE   MCL-formatted group file of all genes in all genomes.
+                         (if missing, no regions are searched for)
+-r, --repeats     FILE   2 column tsv: genomeID, path to repeat GFF.
+                         (genomes can be missing)
+-A, --ann         FILE   3 column tsv: geneID, fieldID, annotation.
+                         (genomes can be missing)
+-c, --control     FILE   control file with the gene sets to annotate and the
+                         parameters of each step.
+                         (default: use the values printed by --template)
+--restart         STR    restart from this step, and remove the output of this
+                         step and all steps after it. either
+                         'metaeuk', 'prepare', 'annotate', 'sketch', 'insert',
+                         'summarize', 'family', 'subfamily', 'cargotype',
+                         'dereplicate', 'pair-viz', 'genome-viz' or 'locus-viz'.
+--template               print a control file with all default values and exit.
+-h, --help               print more details and exit.
+```
+
+This command executes all commands of the main workflow in order, using the same commands that are described in the rest of this manual. It is optional: every step can also be run on its own, as shown in the [step-by-step tutorial](tutorial.md), with the same results. Running the steps yourself is the better choice if you want to inspect or edit intermediate results, use a command in a way that is not part of the main workflow, or spread the work over several computers. All commands executed by ```starfish launch``` are printed to ```starfish.commands.sh``` in the output directory, so you can also use it as a starting point for your own script.
+
+```
+starfish launch -a ome2assembly.txt -g ome2gff.txt -O gene2og.mcl -x myPrefix -o launchOut/ -T 12
+```
+
+### Input
+
+```--assembly``` is the only required input file. Make sure all files follow the [formatting requirements](#formatting-requirements). ```starfish launch``` checks all input files and the control file before it starts any work, and prints a warning about anything that is incomplete:
+
+| Input | What happens if it is not provided | What happens if some genomes are missing from it |
+|:---|:---|:---|
+|```--gff```| elements are found using newly predicted genes only, and no regions are searched for | these genomes are searched for captains and elements, but are left out of region finding |
+|```--orthologs```| ```starfish dereplicate``` is skipped, so no regions are found | these genomes are left out of region finding |
+|```--repeats```| repeats are not masked by ```starfish cargotype``` or considered by ```starfish dereplicate``` | repeats of these genomes are not masked or considered |
+|```--ann```| genes in elements are not labelled with functional annotations | genes of these genomes are not labelled |
+
+### Control file
+
+All parameters are set in a control file. Print one with all default values, and a comment that explains each of them, with:
+
+```
+starfish launch --template > starfish.control.txt
+```
+
+The file has one ```[section]``` per command, and uses the same names as the switches of that command. Switches that are removed from the file keep their default value, so this is a complete control file:
+
+```
+[insert]
+pid = 80            # everything after a # is ignored
+hsp = 750
+
+[dereplicate]
+flanking = 3
+
+[genome-viz]
+run = yes
+```
+
+Typos in section names, switch names and values are all reported at once, before any work starts. Input files, output files and threads are not part of the control file, because ```starfish launch``` sets them for each command. The following optional input files of individual commands are therefore not available, and you will have to run these commands yourself if you need them: ```--taxonomy``` and ```--scaffolds``` of ```starfish insert```, and another reference set for ```starfish family```.
+
+The ```[genes]``` section lists the gene sets to annotate, with a tag, a profile HMM file and a FASTA file of protein sequences on each line. All gene sets shipped with ```starfish``` are used by default. Only genes of the ```tyr``` gene set are used to find captains and elements; genes of all other sets are labels in the output. A gene that is found with more than one gene set is labelled with the one that is listed first. Remove lines to save time, for example to search for tyrs only:
+
+```
+[genes]
+tyr   db/captainRefs/captainRefs_1028.hmm   db/captainRefs/captainRefs_1028.fasta
+```
+
+The ```[filterOG]``` section sets which orthogroups are given to ```starfish dereplicate```. By default, orthogroups found in a single genome (```absent = n-2```, where n is the number of genomes in ```--orthologs```) or with more than 8 copies in any genome (```copies = 8```) are removed.
+
+Alignments between elements and their insertion sites are drawn by default (```[pair-viz]```). Figures of each genome (```[genome-viz]```) and each region (```[locus-viz]```, which needs the R package ```gggenomes```) are not, but can be turned on with ```run = yes```.
+
+### Threads and memory
+
+```--threads``` is the total number of threads to use. ```metaeuk``` searches of all genomes and gene sets share one queue, and up to ```--threads``` of them are executed at the same time with one thread each. Figures are drawn side by side in the same way, and all other commands are given ```--threads``` if they have that option. Each ```metaeuk``` search needs ~1 GB of memory with the gene sets shipped with ```starfish```, so make sure that at least ~1 GB is available per thread. ```starfish family``` needs ~4 GB.
+
+### Continuing and repeating a run
+
+If a run is interrupted, execute the same command again and it will continue from the step where it stopped. Finished steps, and finished searches and figures within a step, are skipped. If the input or a parameter of a finished step has changed, ```starfish launch``` stops, tells you what has changed and which step to restart from, and leaves all existing results as they are. To repeat that step and all steps after it with the new parameters, add for example:
+
+```
+--restart insert
+```
+
+This removes the previous output of these steps. Use another ```--outdir``` if you want to keep it.
+
+If a command fails, the run stops and the name of the log file is printed. Finding nothing is not an error: if, for example, no elements are found, the run finishes with the results obtained so far. A figure that can't be drawn does not stop the run either, but is reported at the end.
+
+### Output
+
+| Output | Content |
+|:---|:---|
+|```starfish.control.used.txt```| all parameters that were used, including default values. Can be used as a control file |
+|```starfish.commands.sh```| all commands that were executed, in order |
+|```<prefix>.consolidated.gff```| all existing and newly predicted genes |
+|```geneFinder/```| newly predicted genes of each gene set, and tyr neighbourhoods |
+|```elementFinder/```| element boundaries, sequences and classifications. ```<prefix>.elements.ann.feat``` has the metadata of all elements |
+|```regionFinder/```| genomic regions and their genotypes |
+|```pairViz/```, ```genomeViz/```, ```locusViz/```| figures |
+|```logs/```| everything that was printed by each step |
+
 # Gene Finder module
 
 ## ```annotate```
